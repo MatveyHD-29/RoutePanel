@@ -17,11 +17,23 @@ const groupIconLabels = {
   globe: "Общее",
   google: "Google",
   gemini: "Gemini",
+  youtube: "YouTube",
+  telegram: "Telegram",
+  discord: "Discord",
+  openai: "ChatGPT / AI",
+  steam: "Steam",
+  spotify: "Spotify",
+  github: "GitHub",
   bank: "Банки",
   video: "Видео",
-  work: "Работа",
+  music: "Музыка",
   game: "Игры",
   chat: "Мессенджеры",
+  social: "Соцсети",
+  mail: "Почта",
+  shop: "Магазины",
+  cloud: "Облако",
+  work: "Работа",
   shield: "Защита"
 };
 
@@ -30,7 +42,15 @@ function resolveGroupIconKey(g) {
   if (raw && raw !== "globe" && groupIconLabels[raw]) return raw;
   const name = (g?.name || "").toLowerCase();
   if (name.includes("gemini")) return "gemini";
-  if (name.includes("google")) return "google";
+  if (name.includes("youtube") || name.includes("ютуб")) return "youtube";
+  if (name.includes("telegram") || name.includes("телеграм") || name.includes("tg")) return "telegram";
+  if (name.includes("discord") || name.includes("дискорд")) return "discord";
+  if (name.includes("openai") || name.includes("chatgpt") || name.includes("gpt") || name.includes("claude")) return "openai";
+  if (name.includes("steam") || name.includes("стим")) return "steam";
+  if (name.includes("spotify")) return "spotify";
+  if (name.includes("github")) return "github";
+  if (name.includes("google") || name.includes("гугл")) return "google";
+  if (name.includes("банк") || name.includes("bank") || name.includes("сбер") || name.includes("тиньк") || name.includes("альфа")) return "bank";
   return groupIconLabels[raw] ? raw : "globe";
 }
 
@@ -154,6 +174,81 @@ function groupIconSvg(key) {
         mk("path", {d: "M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"})
       );
       break;
+    case "youtube":
+      svg.append(
+        mk("rect", {x: 2.5, y: 5, width: 19, height: 14, rx: 4, fill: "#FF0000", stroke: "none"}),
+        mk("polygon", {points: "10,9 16,12 10,15", fill: "#FFFFFF", stroke: "none"})
+      );
+      break;
+    case "telegram":
+      svg.append(
+        mk("circle", {cx: 12, cy: 12, r: 10, fill: "#2AABEE", stroke: "none"}),
+        mk("path", {d: "M16.8 7.8L6.4 11.8c-.7.3-.7.8-.1 1l2.7.8 6.2-3.9c.3-.2.6-.1.3.2l-5 4.5-.2 2.9c.3 0 .4-.1.6-.3l1.4-1.4 2.9 2.1c.5.3.9.1 1-.5l1.8-8.6c.2-.7-.3-1.1-1.2-.8z", fill: "#FFFFFF", stroke: "none"})
+      );
+      break;
+    case "discord":
+      svg.append(
+        mk("rect", {x: 2.5, y: 4.5, width: 19, height: 15, rx: 5, fill: "#5865F2", stroke: "none"}),
+        mk("circle", {cx: 9.2, cy: 12.2, r: 1.6, fill: "#FFFFFF", stroke: "none"}),
+        mk("circle", {cx: 14.8, cy: 12.2, r: 1.6, fill: "#FFFFFF", stroke: "none"})
+      );
+      break;
+    case "openai":
+      svg.append(
+        mk("circle", {cx: 12, cy: 12, r: 9}),
+        mk("path", {d: "M12 6v12M6.8 9l10.4 6M17.2 9L6.8 15"})
+      );
+      break;
+    case "steam":
+      svg.append(
+        mk("circle", {cx: 12, cy: 12, r: 9.5, fill: "#1B2838", stroke: "none"}),
+        mk("circle", {cx: 14.5, cy: 9.5, r: 2.8, fill: "none", stroke: "#FFFFFF", "stroke-width": 1.6}),
+        mk("circle", {cx: 8.8, cy: 14.8, r: 2, fill: "none", stroke: "#FFFFFF", "stroke-width": 1.6}),
+        mk("line", {x1: 10.3, y1: 13.5, x2: 12.4, y2: 11.4, stroke: "#FFFFFF", "stroke-width": 1.6})
+      );
+      break;
+    case "spotify":
+      svg.append(
+        mk("circle", {cx: 12, cy: 12, r: 9.5, fill: "#1DB954", stroke: "none"}),
+        mk("path", {d: "M7.5 9.8c2.8-.8 6.4-.6 9 .7M8.2 12.6c2.3-.6 5.2-.4 7.3.6M9 15.2c1.8-.4 4-.3 5.7.5", fill: "none", stroke: "#FFFFFF", "stroke-width": 1.5})
+      );
+      break;
+    case "github":
+      svg.append(
+        mk("path", {d: "M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.2-3.4-1.2-.5-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.6 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.3.2 2.3.1 2.6.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z", fill: "currentColor", stroke: "none"})
+      );
+      break;
+    case "music":
+      svg.append(
+        mk("path", {d: "M9 18V6l11-2v12"}),
+        mk("circle", {cx: 6.5, cy: 18, r: 2.5}),
+        mk("circle", {cx: 17.5, cy: 16, r: 2.5})
+      );
+      break;
+    case "social":
+      svg.append(
+        mk("circle", {cx: 18, cy: 5.5, r: 2.5}),
+        mk("circle", {cx: 6, cy: 12, r: 2.5}),
+        mk("circle", {cx: 18, cy: 18.5, r: 2.5}),
+        mk("line", {x1: 8.2, y1: 10.8, x2: 15.8, y2: 6.7}),
+        mk("line", {x1: 8.2, y1: 13.2, x2: 15.8, y2: 17.3})
+      );
+      break;
+    case "mail":
+      svg.append(
+        mk("rect", {x: 3, y: 5, width: 18, height: 14, rx: 2.5}),
+        mk("path", {d: "M4 7l8 6 8-6"})
+      );
+      break;
+    case "shop":
+      svg.append(
+        mk("path", {d: "M6 8h12l-1 12H7L6 8z"}),
+        mk("path", {d: "M9 8V6a3 3 0 0 1 6 0v2"})
+      );
+      break;
+    case "cloud":
+      svg.append(mk("path", {d: "M6.5 18h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.6 8.5 4.2 4.2 0 0 0 6.5 18z"}));
+      break;
     case "shield":
       svg.append(mk("path", {d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"}));
       break;
@@ -186,28 +281,69 @@ function boltSvgIcon() {
 }
 
 function iconPicker(initial = "globe") {
-  const wrap = element("div", undefined, "icon-picker");
+  const wrap = element("div", undefined, "icon-dropdown");
   let currentVal = groupIconLabels[initial] ? initial : "globe";
+  let isOpen = false;
+
+  const triggerIcon = element("span", undefined, "icon-dd-ico");
+  const triggerLabel = element("span", groupIconLabels[currentVal], "icon-dd-label");
+  const trigger = children(
+    element("button", undefined, "icon-dd-trigger"),
+    triggerIcon,
+    triggerLabel,
+    element("span", "▾", "icon-dd-chev")
+  );
+  trigger.type = "button";
+  const menu = element("div", undefined, "icon-dd-menu");
+  menu.hidden = true;
+
+  function syncTrigger() {
+    triggerIcon.replaceChildren(groupIconSvg(currentVal));
+    triggerLabel.textContent = groupIconLabels[currentVal] || "Общее";
+    for (const item of menu.querySelectorAll(".icon-dd-item")) {
+      item.classList.toggle("active", item.dataset.key === currentVal);
+    }
+  }
+
   Object.defineProperty(wrap, "value", {
     get() { return currentVal; },
     set(v) {
       currentVal = groupIconLabels[v] ? v : "globe";
-      for (const btn of wrap.querySelectorAll(".icon-pick-btn")) {
-        btn.classList.toggle("active", btn.dataset.key === currentVal);
-      }
+      syncTrigger();
     }
   });
+
   for (const [key, label] of Object.entries(groupIconLabels)) {
-    const btn = children(
-      element("button", undefined, "icon-pick-btn" + (key === currentVal ? " active" : "")),
+    const item = children(
+      element("button", undefined, "icon-dd-item" + (key === currentVal ? " active" : "")),
       groupIconSvg(key),
       element("span", label)
     );
-    btn.type = "button";
-    btn.dataset.key = key;
-    btn.addEventListener("click", () => { wrap.value = key; });
-    wrap.append(btn);
+    item.type = "button";
+    item.dataset.key = key;
+    item.addEventListener("click", () => {
+      currentVal = key;
+      syncTrigger();
+      isOpen = false;
+      menu.hidden = true;
+    });
+    menu.append(item);
   }
+
+  trigger.addEventListener("click", e => {
+    e.stopPropagation();
+    isOpen = !isOpen;
+    menu.hidden = !isOpen;
+  });
+  document.addEventListener("click", () => {
+    if (isOpen) {
+      isOpen = false;
+      menu.hidden = true;
+    }
+  });
+
+  syncTrigger();
+  wrap.append(trigger, menu);
   return wrap;
 }
 
@@ -875,6 +1011,83 @@ async function toggleConnection() {
   await run({action: running ? "disconnect" : "connect"}, running ? "Клиент отключён" : "Клиент подключён");
 }
 
+function buildGlobePayload(active, running) {
+  const activeGeo = geoForProfile(active);
+  const profiles = model.settings?.profiles || [];
+  const activeId = active?.id || "";
+
+  // Group all profiles by country/location for disconnected overview (pick best ping per location)
+  const grouped = new Map();
+  for (const p of profiles) {
+    const g = geoForProfile(p);
+    const hint = window.RouteGlobe ? window.RouteGlobe.coordsForName(p.name) : {lat: 50.11, lon: 10.5, code: "", country: ""};
+    const lat = typeof g?.lat === "number" ? g.lat : hint.lat;
+    const lon = typeof g?.lon === "number" ? g.lon : hint.lon;
+    const code = (g?.countryCode || hint.code || "").toUpperCase();
+    const country = g?.country || hint.country || "";
+    const key = code || `${Math.round(lat / 2)}_${Math.round(lon / 2)}`;
+    const rawDelay = delays.get(p.id);
+    const pingMs = rawDelay && rawDelay !== "ошибка" ? parseInt(rawDelay, 10) : 0;
+    const isSel = p.id === activeId;
+    const prev = grouped.get(key);
+    const better = !prev ||
+      (isSel && !prev.selected) ||
+      (!prev.selected && pingMs > 0 && (prev.pingMs <= 0 || pingMs < prev.pingMs));
+    if (better) {
+      grouped.set(key, {
+        profileId: p.id,
+        code: code || p.name.slice(0, 3).toUpperCase(),
+        country,
+        label: p.name,
+        lat,
+        lon,
+        pingMs,
+        pingText: pingMs > 0 ? `${pingMs} мс` : "",
+        selected: isSel || Boolean(prev?.selected)
+      });
+    }
+  }
+
+  // Secondary active servers bound to enabled rule groups when connected
+  const secondaryNodes = [];
+  if (running && model.settings?.mode === "rules") {
+    const seen = new Set([activeId]);
+    for (const grp of (model.ruleGroups || [])) {
+      if (!grp.enabled) continue;
+      const pol = (grp.policy || "").trim();
+      if (!pol || ["DIRECT", "PROXY", "REJECT", "REJECT-DROP"].includes(pol.toUpperCase())) continue;
+      const target = profiles.find(p => p.id === pol || p.name === pol);
+      if (!target || seen.has(target.id)) continue;
+      seen.add(target.id);
+      const tg = geoForProfile(target);
+      const th = window.RouteGlobe ? window.RouteGlobe.coordsForName(target.name) : {lat: 50.11, lon: 10.5, code: "", country: ""};
+      secondaryNodes.push({
+        label: target.name,
+        country: tg?.country || th.country || target.name,
+        countryCode: (tg?.countryCode || th.code || "").toUpperCase(),
+        lat: typeof tg?.lat === "number" ? tg.lat : th.lat,
+        lon: typeof tg?.lon === "number" ? tg.lon : th.lon
+      });
+    }
+  }
+
+  return {
+    connected: running,
+    label: active?.name || "RoutePanel",
+    country: activeGeo?.country,
+    countryCode: activeGeo?.countryCode,
+    lat: activeGeo?.lat,
+    lon: activeGeo?.lon,
+    idleNodes: [...grouped.values()],
+    secondaryNodes,
+    onSelectProfile: id => {
+      if (id && id !== model.settings?.activeProfile) {
+        run({action: "select-profile", id}, "Сервер выбран", true);
+      }
+    }
+  };
+}
+
 function syncShell() {
   const s = model.settings || {};
   const running = Boolean(current.running);
@@ -888,18 +1101,9 @@ function syncShell() {
     $("active-ip").textContent = active?.outbound?.server || "—";
     const proto = active?.outbound?.type ? (active.outbound.type === "socks" ? "SOCKS5" : active.outbound.type.toUpperCase()) : "—";
     $("active-proto").textContent = proto;
-    $("side-status").textContent = running ? (captureLabels[current.capture || s.capture] || "Подключено") : "Отключено";
   }
   if (window.RouteGlobe) {
-    const activeGeo = geoForProfile(active);
-    window.RouteGlobe.update({
-      connected: running,
-      label: active?.name || "RoutePanel",
-      country: activeGeo?.country,
-      countryCode: activeGeo?.countryCode,
-      lat: activeGeo?.lat,
-      lon: activeGeo?.lon
-    });
+    window.RouteGlobe.update(buildGlobePayload(active, running));
   }
 }
 
@@ -1042,13 +1246,8 @@ function renderRightSidebar() {
   const nodes = [];
   const locals = filtered.filter(p => !p.source);
   if (locals.length) {
-    const pingLocalBtn = children(element("button", undefined, "server-mini-btn"), boltSvgIcon());
-    pingLocalBtn.type = "button";
-    pingLocalBtn.title = "Пинговать локальные серверы";
-    pingLocalBtn.addEventListener("click", () => pingServerList(locals));
     nodes.push(children(element("div", undefined, "server-sec-head"),
-      element("span", `Локальные (${locals.length})`),
-      children(element("div", undefined, "server-sec-actions"), pingLocalBtn)));
+      element("span", `Локальные (${locals.length})`)));
     nodes.push(...locals.map(p => renderServerItem(p, false)));
   }
   for (const sub of subs) {
@@ -1138,14 +1337,7 @@ function home() {
   const hudBottom = children(element("div", undefined, "globe-hud-bottom"), nodePill);
   globePanel.append(canvas, hudTop, hudBottom);
   if (window.RouteGlobe) {
-    requestAnimationFrame(() => window.RouteGlobe.mount(canvas, globePanel, {
-      connected: running,
-      label: selected?.name || "RoutePanel",
-      country: activeGeo?.country,
-      countryCode: activeGeo?.countryCode,
-      lat: activeGeo?.lat,
-      lon: activeGeo?.lon
-    }));
+    requestAnimationFrame(() => window.RouteGlobe.mount(canvas, globePanel, buildGlobePayload(selected, running)));
   }
 
   // 2. Live Telemetry Grid (Download, Upload, Active Server Ping)
@@ -1162,25 +1354,30 @@ function home() {
     element("div", running ? formatSpeed(upBps) : "0 Кбит/с", "metric-value"),
     element("div", running ? `${bytes(upTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
 
-  const activePing = selected ? delays.get(selected.id) : null;
+  const activePing = running && selected ? delays.get(selected.id) : null;
   const pingValEl = element("div",
-    activePing ? (activePing === "ошибка" ? "Ошибка" : activePing) : "—",
+    running ? (activePing ? (activePing === "ошибка" ? "Ошибка" : activePing) : "—") : "—",
     "metric-value");
   pingValEl.id = "home-ping-val";
-  const pingSubEl = element("div", selected ? "Нажмите для замера" : "Сервер не выбран", "metric-sub");
+  const pingSubEl = element("div",
+    !selected ? "Сервер не выбран" : (running ? "Автозамер каждые 15 с" : "Подключитесь для замера"),
+    "metric-sub");
   const pingCard = children(element("div", undefined, "metric-card metric-card-btn"),
     element("div", "Задержка", "metric-head"),
     pingValEl,
     pingSubEl);
-  if (selected) {
-    pingCard.title = "Измерить пинг активного сервера";
-    pingCard.addEventListener("click", async () => {
-      pingValEl.textContent = "…";
-      await pingProfile(selected, pingValEl);
-      const fresh = delays.get(selected.id);
-      if (fresh) pingValEl.textContent = fresh === "ошибка" ? "Ошибка" : fresh;
-    });
-  }
+  pingCard.title = running ? "Измерить пинг активного сервера" : "Подключитесь к VPN для замера задержки";
+  pingCard.addEventListener("click", async () => {
+    if (!current.running) {
+      notify("Сначала подключитесь к VPN", true);
+      return;
+    }
+    if (!selected) return;
+    pingValEl.textContent = "…";
+    await pingProfile(selected, pingValEl);
+    const fresh = delays.get(selected.id);
+    if (fresh) pingValEl.textContent = fresh === "ошибка" ? "Ошибка" : fresh;
+  });
   const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, pingCard);
   telemetry.id = "home-telemetry";
 
@@ -2099,18 +2296,21 @@ function routing() {
         element("span", "Весь остальной трафик")),
       element("span", defaultDest, "proto-pill")));
 
-  const groupsPanel = panel("Группы правил (" + groups.length + ")",
+  const groupsScroll = children(element("div", undefined, "rg-groups-scroll"),
     ...(groupNodes.length ? groupNodes : [element("p", "Групп пока нет. Нажмите «+ Новая группа» или «+ Из логов», чтобы настроить исключения.", "muted")]),
     defaultCard);
+  const groupsPanel = children(element("section", undefined, "panel routing-groups-panel"),
+    element("h2", "Группы правил (" + groups.length + ")"),
+    groupsScroll);
 
-  const ungroupedPanel = panel("Отдельные правила файла",
+  const ungroupedPanel = children(element("section", undefined, "panel routing-ungrouped-panel"),
     children(element("div", undefined, "setting"),
-      element("span", `Правил вне групп: ${ungrouped.length} (DIRECT, PROXY, REJECT, FINAL)`),
+      element("span", `Отдельные правила файла: ${ungrouped.length} (DIRECT, PROXY, REJECT, FINAL)`),
       children(element("div", undefined, "actions"),
         button("Открыть список (" + ungrouped.length + ")", allUngroupedRulesDialog),
         button("+ Правило вручную", () => manualRuleDialog(null)))));
 
-  return [diagram, groupsPanel, ungroupedPanel];
+  return [children(element("div", undefined, "routing-fixed-layout"), diagram, groupsPanel, ungroupedPanel)];
 }
 
 function attemptsFromLogs(logs) {
@@ -2546,8 +2746,15 @@ function settings() {
   ];
 }
 
+let lastRenderedPage = null;
 function render() {
   closeSelectMenu();
+  const prevPane = $("content")?.querySelector(".scroll-pane");
+  const prevScrollTop = (lastRenderedPage === page && prevPane) ? prevPane.scrollTop : 0;
+  const prevGroupsScroll = (lastRenderedPage === "routing" && page === "routing")
+    ? ($("content")?.querySelector(".rg-groups-scroll")?.scrollTop || 0) : 0;
+  lastRenderedPage = page;
+
   if (page !== "home" && window.RouteGlobe) window.RouteGlobe.unmount();
   if (page !== "routing") stopRoutingPulses();
   $("page-title").textContent = titles[page];
@@ -2564,10 +2771,16 @@ function render() {
   if (page === "config") toolbar.append(button("Новый файл",newConfig),button("Импорт по ссылке",importConfigLink),
     button("Импорт файлов",importFiles,"primary"));
   const view = {home,routing,config:configurations,traffic,settings}[page]();
-  if (page === "home") {
+  if (page === "home" || page === "routing") {
     $("content").replaceChildren(...view);
+    if (page === "routing" && prevGroupsScroll > 0) {
+      const gs = $("content").querySelector(".rg-groups-scroll");
+      if (gs) gs.scrollTop = prevGroupsScroll;
+    }
   } else {
-    $("content").replaceChildren(children(element("div", undefined, "scroll-pane"), ...view));
+    const pane = children(element("div", undefined, "scroll-pane"), ...view);
+    $("content").replaceChildren(pane);
+    if (prevScrollTop > 0) pane.scrollTop = prevScrollTop;
   }
   syncShell();
 }
@@ -2739,6 +2952,20 @@ $("app-version-pill")?.addEventListener("click", () => {
   api("/api/action", {action: "open-github"}).catch(() => {});
 });
 setTimeout(checkUpdatesSilent, 4000);
+
+// Auto-refresh active server latency every 15s while connected
+setInterval(async () => {
+  if (!current.running || document.hidden || pending) return;
+  const active = activeProfileObj();
+  if (!active) return;
+  await pingProfile(active, null);
+  const el = $("home-ping-val");
+  if (el && current.running) {
+    const fresh = delays.get(active.id);
+    el.textContent = fresh ? (fresh === "ошибка" ? "Ошибка" : fresh) : "—";
+  }
+  if (window.RouteGlobe) window.RouteGlobe.update(buildGlobePayload(active, true));
+}, 15000);
 
 (async () => {
   try {

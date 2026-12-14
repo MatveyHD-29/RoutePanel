@@ -79,9 +79,20 @@ window.RouteGlobe = (function () {
 
   let rafId = 0;
   let camLon = 22, camLat = 34, camZoom = 1.0, connectMix = 0, pulsePhase = 0;
-  let idleLon = 22, idleLat = 34, isDragging = false, lastX = 0, lastY = 0;
+  let idleLon = 22, idleLat = 34, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
   let wasConnected = false;
-  let activeState = {connected: false, label: "", country: "", countryCode: "", lat: 50.11, lon: 10.5};
+  let hitTargets = [];
+  let activeState = {
+    connected: false,
+    label: "",
+    country: "",
+    countryCode: "",
+    lat: 50.11,
+    lon: 10.5,
+    idleNodes: [],
+    secondaryNodes: [],
+    onSelectProfile: null
+  };
 
   function project(latDeg, lonDeg, radius, cx, cy, rotLonRad, sinRLat, cosRLat) {
     const lat = latDeg * DEG;
@@ -221,18 +232,37 @@ window.RouteGlobe = (function () {
 
     const onDown = e => {
       isDragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
+      dragMoved = false;
+      downX = lastX = e.clientX;
+      downY = lastY = e.clientY;
       try { canvas.setPointerCapture(e.pointerId); } catch {}
     };
     const onMove = e => {
-      if (!isDragging || activeState.connected) return;
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      if (!isDragging) {
+        const hit = !activeState.connected && hitTargets.some(t => Math.hypot(mx - t.x, my - t.y) <= 14 || (mx >= t.bx && mx <= t.bx + t.bw && my >= t.by && my <= t.by + t.bh));
+        canvas.style.cursor = hit ? "pointer" : (activeState.connected ? "default" : "grab");
+        return;
+      }
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) dragMoved = true;
+      if (activeState.connected) return;
       idleLon -= (e.clientX - lastX) * 0.35;
       idleLat = Math.max(-55, Math.min(65, idleLat + (e.clientY - lastY) * 0.25));
       lastX = e.clientX;
       lastY = e.clientY;
     };
-    const onUp = () => { isDragging = false; };
+    const onUp = e => {
+      if (isDragging && !dragMoved && !activeState.connected && typeof activeState.onSelectProfile === "function") {
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const hit = hitTargets.find(t => Math.hypot(mx - t.x, my - t.y) <= 16 || (mx >= t.bx && mx <= t.bx + t.bw && my >= t.by && my <= t.by + t.bh));
+        if (hit && hit.profileId) activeState.onSelectProfile(hit.profileId);
+      }
+      isDragging = false;
+    };
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
@@ -359,19 +389,26 @@ window.RouteGlobe = (function () {
       }
       ctx.stroke();
 
-      // 1. All 176 real countries in smooth grey with crisp borders (zero labels!)
+      // 1. All 176 real countries in smooth grey with crisp borders
       const activeCode = (activeState.countryCode || "").toUpperCase();
+      const secondaryList = Array.isArray(activeState.secondaryNodes) ? activeState.secondaryNodes : [];
+      const secondaryCodes = new Set(secondaryList.map(s => (s.countryCode || "").toUpperCase()).filter(c => c && c !== activeCode));
       ctx.fillStyle = dark ? "#2a3344" : "#c5cdd8";
       ctx.strokeStyle = dark ? "#141923" : "#e7ecf2";
       ctx.lineWidth = 0.75;
       ctx.lineJoin = "round";
       let activeCountryObj = null;
+      const secondaryCountryObjs = [];
 
       ctx.beginPath();
       for (let i = 0; i < preparedCountries.length; i++) {
         const c = preparedCountries[i];
-        if (c.code === activeCode && connectMix > 0.02) {
+        if (connectMix > 0.02 && c.code === activeCode) {
           activeCountryObj = c;
+          continue;
+        }
+        if (connectMix > 0.02 && secondaryCodes.has(c.code)) {
+          secondaryCountryObjs.push(c);
           continue;
         }
         for (let r = 0; r < c.rings.length; r++) {
@@ -381,7 +418,7 @@ window.RouteGlobe = (function () {
       ctx.fill();
       ctx.stroke();
 
-      // 2. Highlight ONLY the connected country polygon in exact blue!
+      // 2. Highlight connected primary country (blue) + secondary rule-group countries (cyan/teal)
       if (activeCountryObj && connectMix > 0.02) {
         if (traceCountry(ctx, activeCountryObj, radius, cx, cy, rotLonRad, sinRLat, cosRLat)) {
           ctx.fillStyle = dark
@@ -395,10 +432,152 @@ window.RouteGlobe = (function () {
           ctx.stroke();
         }
       }
+      for (const sc of secondaryCountryObjs) {
+        if (traceCountry(ctx, sc, radius, cx, cy, rotLonRad, sinRLat, cosRLat)) {
+          ctx.fillStyle = dark
+            ? `rgba(56, 189, 248, ${(0.36 * connectMix).toFixed(3)})`
+            : `rgba(14, 165, 233, ${(0.28 * connectMix).toFixed(3)})`;
+          ctx.fill();
+          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = dark
+            ? `rgba(125, 211, 252, ${(0.85 * connectMix).toFixed(3)})`
+            : `rgba(2, 132, 199, ${(0.75 * connectMix).toFixed(3)})`;
+          ctx.stroke();
+        }
+      }
 
-      // 3. Simple active server dot (no traffic arc) + connected country name ONLY when connected
+      // 3. Great-circle arcs between primary server and secondary active servers when connected
+      if (connectMix > 0.15 && secondaryList.length > 0) {
+        const toVec = (la, lo) => {
+          const rLa = la * DEG, rLo = lo * DEG;
+          return [Math.cos(rLa) * Math.cos(rLo), Math.cos(rLa) * Math.sin(rLo), Math.sin(rLa)];
+        };
+        const v1 = toVec(activeState.lat, activeState.lon);
+        for (const sec of secondaryList) {
+          const v2 = toVec(sec.lat, sec.lon);
+          const dot = Math.max(-1, Math.min(1, v1[0]*v2[0] + v1[1]*v2[1] + v1[2]*v2[2]));
+          const omega = Math.acos(dot);
+          const steps = 28;
+          ctx.beginPath();
+          let started = false;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            let x, y, z;
+            if (omega < 0.001) {
+              x = v1[0]; y = v1[1]; z = v1[2];
+            } else {
+              const sinO = Math.sin(omega);
+              const w1 = Math.sin((1 - t) * omega) / sinO;
+              const w2 = Math.sin(t * omega) / sinO;
+              x = w1 * v1[0] + w2 * v2[0];
+              y = w1 * v1[1] + w2 * v2[1];
+              z = w1 * v1[2] + w2 * v2[2];
+            }
+            const len = Math.hypot(x, y, z) || 1;
+            const latDeg = Math.asin(z / len) / DEG;
+            const lonDeg = Math.atan2(y, x) / DEG;
+            const lift = 1 + Math.sin(t * Math.PI) * 0.08;
+            const pt = project(latDeg, lonDeg, radius * lift, cx, cy, rotLonRad, sinRLat, cosRLat);
+            if (pt.z > -0.05) {
+              if (!started) { ctx.moveTo(pt.x, pt.y); started = true; }
+              else ctx.lineTo(pt.x, pt.y);
+            } else started = false;
+          }
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.lineDashOffset = -(pulsePhase * 12);
+          ctx.strokeStyle = dark
+            ? `rgba(125, 211, 252, ${(0.85 * connectMix).toFixed(3)})`
+            : `rgba(14, 165, 233, ${(0.85 * connectMix).toFixed(3)})`;
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Secondary node dot + country/server pill
+          const sp = project(sec.lat, sec.lon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
+          if (sp.z > 0.02) {
+            ctx.beginPath();
+            ctx.arc(sp.x, sp.y, 4.5, 0, Math.PI * 2);
+            ctx.fillStyle = dark ? "#0f1115" : "#ffffff";
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "#38bdf8";
+            ctx.stroke();
+
+            const secTitle = sec.country || sec.label || sec.countryCode || "";
+            if (connectMix > 0.35 && secTitle) {
+              ctx.save();
+              ctx.globalAlpha = Math.min(1, (connectMix - 0.35) / 0.65);
+              ctx.font = "600 11px Inter, 'Segoe UI', sans-serif";
+              const tw = ctx.measureText(secTitle).width;
+              const lx = sp.x + 10;
+              const ly = sp.y - 8;
+              ctx.fillStyle = dark ? "rgba(15, 23, 42, 0.92)" : "rgba(14, 165, 233, 0.92)";
+              ctx.beginPath();
+              if (ctx.roundRect) ctx.roundRect(lx, ly - 13, tw + 16, 22, 11);
+              else ctx.rect(lx, ly - 13, tw + 16, 22);
+              ctx.fill();
+              ctx.strokeStyle = "rgba(125, 211, 252, 0.6)";
+              ctx.lineWidth = 1;
+              ctx.stroke();
+              ctx.fillStyle = "#ffffff";
+              ctx.fillText(secTitle, lx + 8, ly + 1);
+              ctx.restore();
+            }
+          }
+        }
+      }
+
+      // 4. Disconnected overview: show all grouped server locations & best pings (clickable!)
+      hitTargets = [];
+      const idleNodes = Array.isArray(activeState.idleNodes) ? activeState.idleNodes : [];
+      if (connectMix < 0.5 && idleNodes.length > 0) {
+        const idleAlpha = 1 - connectMix * 2;
+        const placedBoxes = [];
+        ctx.save();
+        ctx.globalAlpha = idleAlpha;
+        ctx.font = "600 10.5px Inter, 'Segoe UI', sans-serif";
+        for (const node of idleNodes) {
+          const pt = project(node.lat, node.lon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
+          if (pt.z <= 0.08) continue;
+
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, node.selected ? 5 : 4, 0, Math.PI * 2);
+          ctx.fillStyle = dark ? "#0f1115" : "#ffffff";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = node.selected ? "#3b82f6" : (node.pingMs > 0 && node.pingMs < 150 ? "#22c55e" : "#94a3b8");
+          ctx.stroke();
+
+          const tag = node.pingText ? `${node.code || "SRV"} · ${node.pingText}` : (node.code || node.label || "SRV");
+          const tw = ctx.measureText(tag).width;
+          const bw = tw + 12, bh = 19;
+          const bx = pt.x + 8, by = pt.y - 10;
+          const overlaps = placedBoxes.some(b => bx < b.x + b.w + 4 && bx + bw + 4 > b.x && by < b.y + b.h + 2 && by + bh + 2 > b.y);
+          if (!overlaps) {
+            placedBoxes.push({x: bx, y: by, w: bw, h: bh});
+            ctx.fillStyle = node.selected
+              ? (dark ? "#3b82f6" : "#1d4ed8")
+              : (dark ? "rgba(15, 17, 21, 0.88)" : "rgba(255, 255, 255, 0.92)");
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 9.5);
+            else ctx.rect(bx, by, bw, bh);
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = node.selected ? "#60a5fa" : (dark ? "rgba(148,163,184,0.35)" : "rgba(15,23,42,0.16)");
+            ctx.stroke();
+            ctx.fillStyle = node.selected ? "#ffffff" : (dark ? "#e2e8f0" : "#0f172a");
+            ctx.fillText(tag, bx + 6, by + 13);
+            hitTargets.push({x: pt.x, y: pt.y, bx, by, bw, bh, profileId: node.profileId});
+          } else {
+            hitTargets.push({x: pt.x, y: pt.y, bx: pt.x - 10, by: pt.y - 10, bw: 20, bh: 20, profileId: node.profileId});
+          }
+        }
+        ctx.restore();
+      }
+
+      // 5. Primary active server dot + connected country name ONLY when connected
       const activePt = project(activeState.lat, activeState.lon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
-      if (activePt.z > 0.02) {
+      if (activePt.z > 0.02 && (connectMix > 0.02 || idleNodes.length === 0)) {
         if (connectMix > 0.02) {
           const ring = 8 + ((pulsePhase * 15) % 22);
           const ringAlpha = (1 - (ring - 8) / 22) * 0.72 * connectMix;
@@ -474,7 +653,10 @@ window.RouteGlobe = (function () {
       country: next.country || hint.country || "",
       countryCode: (next.countryCode || hint.code || "").toUpperCase(),
       lat: coords.lat,
-      lon: coords.lon
+      lon: coords.lon,
+      idleNodes: Array.isArray(next.idleNodes) ? next.idleNodes : activeState.idleNodes,
+      secondaryNodes: Array.isArray(next.secondaryNodes) ? next.secondaryNodes : activeState.secondaryNodes,
+      onSelectProfile: typeof next.onSelectProfile === "function" ? next.onSelectProfile : activeState.onSelectProfile
     };
   }
 
