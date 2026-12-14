@@ -98,18 +98,55 @@ fun RoutePanelLogo(style: String = "dark", size: Dp = 32.dp, modifier: Modifier 
     }
 }
 
+val GROUP_ICON_LIST = listOf(
+    "globe" to "Общее",
+    "google" to "Google",
+    "gemini" to "Gemini",
+    "youtube" to "YouTube",
+    "telegram" to "Telegram",
+    "discord" to "Discord",
+    "openai" to "ChatGPT / AI",
+    "steam" to "Steam",
+    "spotify" to "Spotify",
+    "github" to "GitHub",
+    "bank" to "Банки",
+    "video" to "Видео",
+    "music" to "Музыка",
+    "game" to "Игры",
+    "chat" to "Мессенджеры",
+    "social" to "Соцсети",
+    "mail" to "Почта",
+    "shop" to "Магазины",
+    "cloud" to "Облако",
+    "work" to "Работа",
+    "shield" to "Защита"
+)
+
 @Composable
 fun RuleGroupIcon(key: String, size: Dp = 20.dp) {
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
     when (key.lowercase()) {
         "gemini" -> GeminiLogo(size)
         "google" -> GoogleGradientLogo(size)
-        "bank" -> Icon(Icons.Outlined.AccountBalance, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        "video" -> Icon(Icons.Outlined.PlayCircle, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        "work" -> Icon(Icons.Outlined.WorkOutline, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        "game" -> Icon(Icons.Outlined.SportsEsports, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        "chat" -> Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        "shield" -> Icon(Icons.Outlined.Shield, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        else -> Icon(Icons.Outlined.Public, null, Modifier.size(size), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        "youtube" -> Icon(Icons.Outlined.SmartDisplay, null, Modifier.size(size), tint = Color(0xFFFF0000))
+        "telegram" -> Icon(Icons.Outlined.Send, null, Modifier.size(size), tint = Color(0xFF2AABEE))
+        "discord" -> Icon(Icons.Outlined.Forum, null, Modifier.size(size), tint = Color(0xFF5865F2))
+        "openai" -> Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(size), tint = tint)
+        "steam" -> Icon(Icons.Outlined.SportsEsports, null, Modifier.size(size), tint = Color(0xFF66C0F4))
+        "spotify" -> Icon(Icons.Outlined.GraphicEq, null, Modifier.size(size), tint = Color(0xFF1DB954))
+        "github" -> Icon(Icons.Outlined.Code, null, Modifier.size(size), tint = tint)
+        "bank" -> Icon(Icons.Outlined.AccountBalance, null, Modifier.size(size), tint = tint)
+        "video" -> Icon(Icons.Outlined.PlayCircle, null, Modifier.size(size), tint = tint)
+        "music" -> Icon(Icons.Outlined.MusicNote, null, Modifier.size(size), tint = tint)
+        "work" -> Icon(Icons.Outlined.WorkOutline, null, Modifier.size(size), tint = tint)
+        "game" -> Icon(Icons.Outlined.SportsEsports, null, Modifier.size(size), tint = tint)
+        "chat" -> Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(size), tint = tint)
+        "social" -> Icon(Icons.Outlined.Share, null, Modifier.size(size), tint = tint)
+        "mail" -> Icon(Icons.Outlined.Email, null, Modifier.size(size), tint = tint)
+        "shop" -> Icon(Icons.Outlined.ShoppingBag, null, Modifier.size(size), tint = tint)
+        "cloud" -> Icon(Icons.Outlined.Cloud, null, Modifier.size(size), tint = tint)
+        "shield" -> Icon(Icons.Outlined.Shield, null, Modifier.size(size), tint = tint)
+        else -> Icon(Icons.Outlined.Public, null, Modifier.size(size), tint = tint)
     }
 }
 

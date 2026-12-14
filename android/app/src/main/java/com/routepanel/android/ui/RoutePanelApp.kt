@@ -139,64 +139,32 @@ fun RoutePanelApp(
         }
     }
 
+    LaunchedEffect(state.profiles.size) {
+        if (state.profiles.isEmpty()) return@LaunchedEffect
+        delay(1200)
+        for (prof in repository.state.value.profiles) {
+            launch { repository.ensureGeo(prof.server) }
+        }
+        val unpinged = repository.state.value.profiles.filter { it.id !in repository.pings.value }
+        for (prof in unpinged) {
+            launch { repository.pingProfile(prof) }
+        }
+    }
+
+    LaunchedEffect(runtime.connected, state.activeProfileId) {
+        if (!runtime.connected) return@LaunchedEffect
+        while (true) {
+            val active = repository.state.value.profiles.find { it.id == repository.state.value.activeProfileId }
+                ?: repository.state.value.profiles.firstOrNull()
+            if (active != null) repository.pingProfile(active)
+            delay(15_000L)
+        }
+    }
+
     RoutePanelTheme(darkTheme = p.isDark) {
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = p.page,
-            snackbarHost = {
-                SnackbarHost(hostState = snackbar) { data ->
-                    val msg = data.visuals.message
-                    val isError = msg.startsWith("Ошибка", ignoreCase = true) ||
-                        msg.startsWith("Ядро не запустилось", ignoreCase = true) ||
-                        msg.contains("не удалось", ignoreCase = true) ||
-                        msg.contains("Сначала добавьте", ignoreCase = true)
-                    val bgColor = when {
-                        isError && p.isDark -> Color(0xFF2B1416)
-                        isError -> Color(0xFFFEF2F2)
-                        else -> p.page
-                    }
-                    val borderColor = if (isError) Color(0x73DC2626) else p.accent.copy(alpha = 0.42f)
-                    val textColor = when {
-                        isError && p.isDark -> Color(0xFFFECACA)
-                        isError -> Color(0xFF991B1B)
-                        else -> p.ink
-                    }
-                    val dotColor = if (isError) Color(0xFFDC2626) else p.accent
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            onClick = { data.dismiss() },
-                            shape = RoundedCornerShape(999.dp),
-                            color = bgColor,
-                            border = BorderStroke(1.dp, borderColor),
-                            shadowElevation = 10.dp
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor)
-                                )
-                                Text(
-                                    text = msg,
-                                    color = textColor,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 3
-                                )
-                            }
-                        }
-                    }
-                }
-            },
             topBar = {
                 Column(Modifier.fillMaxWidth().background(p.page).statusBarsPadding()) {
                     Row(
@@ -278,6 +246,7 @@ fun RoutePanelApp(
                         state = state,
                         runtime = runtime,
                         geoMap = geoMap,
+                        pings = pings,
                         repository = repository,
                         onToggleConnect = {
                             if (runtime.connected || runtime.connecting) {
@@ -346,6 +315,47 @@ fun RoutePanelApp(
                 }
             }
         }
+        // Top-center floating pill toast (matches Windows v2.0+)
+        SnackbarHost(
+            hostState = snackbar,
+            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp)
+        ) { data ->
+            val msg = data.visuals.message
+            val isError = msg.startsWith("Ошибка", ignoreCase = true) ||
+                msg.startsWith("Ядро не запустилось", ignoreCase = true) ||
+                msg.contains("не удалось", ignoreCase = true) ||
+                msg.contains("Сначала", ignoreCase = true)
+            val bgColor = when {
+                isError && p.isDark -> Color(0xFF2B1416)
+                isError -> Color(0xFFFEF2F2)
+                else -> p.page
+            }
+            val borderColor = if (isError) Color(0x88DC2626) else p.accent.copy(alpha = 0.55f)
+            val textColor = when {
+                isError && p.isDark -> Color(0xFFFECACA)
+                isError -> Color(0xFF991B1B)
+                else -> p.ink
+            }
+            val dotColor = if (isError) Color(0xFFDC2626) else p.accent
+            Surface(
+                onClick = { data.dismiss() },
+                modifier = Modifier.padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(999.dp),
+                color = bgColor,
+                border = BorderStroke(1.dp, borderColor),
+                shadowElevation = 14.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                    Text(msg, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 3)
+                }
+            }
+        }
+        }
     }
 }
 
@@ -355,6 +365,7 @@ private fun HomeScreen(
     state: AppState,
     runtime: RuntimeState,
     geoMap: Map<String, AppRepository.GeoInfo>,
+    pings: Map<String, String>,
     repository: AppRepository,
     onToggleConnect: () -> Unit,
     onSelectMode: (String) -> Unit,
@@ -365,6 +376,50 @@ private fun HomeScreen(
         active?.server?.let { repository.ensureGeo(it) }
     }
     val geo = active?.server?.let { geoMap[it] }
+    val idleNodes = remember(state.profiles, geoMap, pings, active?.id) {
+        val grouped = linkedMapOf<String, GlobeNode>()
+        for (prof in state.profiles) {
+            val g = geoMap[prof.server] ?: continue
+            val code = g.countryCode.uppercase()
+            val key = code.ifEmpty { "${(g.lat / 2).toInt()}_${(g.lon / 2).toInt()}" }
+            val raw = pings[prof.id] ?: ""
+            val ms = raw.substringBefore(" ").toIntOrNull() ?: 0
+            val isSel = prof.id == active?.id
+            val prev = grouped[key]
+            val better = prev == null || (isSel && !prev.selected) || (!prev.selected && ms > 0 && (prev.pingMs <= 0 || ms < prev.pingMs))
+            if (better) {
+                grouped[key] = GlobeNode(
+                    code = code.ifEmpty { prof.name.take(3).uppercase() },
+                    country = g.country,
+                    label = prof.name,
+                    lat = g.lat,
+                    lon = g.lon,
+                    pingText = if (ms > 0) "$ms мс" else "",
+                    pingMs = ms,
+                    selected = isSel || (prev?.selected == true)
+                )
+            }
+        }
+        grouped.values.toList()
+    }
+    val secondaryNodes = remember(runtime.connected, state.mode, state.confText, state.profiles, geoMap, active?.id) {
+        if (!runtime.connected || state.mode != "rules") emptyList()
+        else {
+            val seen = mutableSetOf(active?.id ?: "")
+            val parsed = ConfManager.parse(state.confText)
+            buildList {
+                for (grp in parsed.groups) {
+                    if (!grp.enabled) continue
+                    val pol = grp.policy.trim()
+                    if (pol.isEmpty() || pol.uppercase() in setOf("DIRECT", "PROXY", "REJECT", "REJECT-DROP")) continue
+                    val target = state.profiles.find { it.id == pol || it.name == pol } ?: continue
+                    if (!seen.add(target.id)) continue
+                    val tg = geoMap[target.server] ?: continue
+                    add(GlobeNode(tg.countryCode, tg.country, target.name, tg.lat, tg.lon))
+                }
+            }
+        }
+    }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(runtime.connected) {
         while (runtime.connected) {
@@ -379,7 +434,7 @@ private fun HomeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Real Natural Earth 110m 3D Globe with country highlight
+        // Real Natural Earth 110m 3D Globe with country highlight + idle nodes + multi-server arcs
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             RealWorldGlobe(
                 connected = runtime.connected,
@@ -388,6 +443,8 @@ private fun HomeScreen(
                 countryName = geo?.country ?: "",
                 targetLat = geo?.lat ?: 50.1,
                 targetLon = geo?.lon ?: 14.4,
+                idleNodes = idleNodes,
+                secondaryNodes = secondaryNodes,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -461,8 +518,14 @@ private fun HomeScreen(
                 color = if (runtime.connected) p.accent else p.ink
             )
             val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
+            val activePingStr = if (runtime.connected && active != null) pings[active.id]?.takeIf { it.isNotBlank() && it != "…" } else null
             Text(
-                "$sess  ·  ↓ ${formatSpeedMbps(runtime.downMbps)}  ·  ↑ ${formatSpeedMbps(runtime.upMbps)}",
+                buildString {
+                    append(sess)
+                    if (activePingStr != null) append("  ·  ").append(activePingStr)
+                    append("  ·  ↓ ").append(formatSpeedMbps(runtime.downMbps))
+                    append("  ·  ↑ ").append(formatSpeedMbps(runtime.upMbps))
+                },
                 fontSize = 11.sp,
                 color = p.muted
             )
@@ -952,7 +1015,7 @@ private fun RoutingScreen(
             mutableStateOf(dialogTarget.rules.joinToString("\n") { "${it.kind},${it.value}" })
         }
         val policies = listOf("DIRECT", "PROXY", "REJECT") + state.profiles.map { it.name }
-        val icons = listOf("globe", "google", "gemini", "bank", "video", "work", "game", "chat", "shield")
+        var iconMenuOpen by remember { mutableStateOf(false) }
 
         RpDialog(
             p = p,
@@ -992,15 +1055,39 @@ private fun RoutingScreen(
                     }
                 }
                 Text("Иконка", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    icons.forEach { ic ->
-                        Surface(
-                            onClick = { gIcon = ic },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (gIcon == ic) p.accent.copy(alpha = 0.18f) else p.panel,
-                            border = BorderStroke(1.2.dp, if (gIcon == ic) p.accent else p.lineStrong)
+                Box {
+                    val currentIconLabel = GROUP_ICON_LIST.find { it.first == gIcon }?.second ?: "Общее"
+                    Surface(
+                        onClick = { iconMenuOpen = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.panel,
+                        border = BorderStroke(1.dp, p.lineStrong),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(Modifier.padding(8.dp)) { RuleGroupIcon(ic, 20.dp) }
+                            RuleGroupIcon(gIcon, 20.dp)
+                            Text(currentIconLabel, fontSize = 13.sp, color = p.ink, modifier = Modifier.weight(1f))
+                            Icon(Icons.Outlined.ExpandMore, null, tint = p.muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = iconMenuOpen,
+                        onDismissRequest = { iconMenuOpen = false },
+                        containerColor = p.page
+                    ) {
+                        GROUP_ICON_LIST.forEach { (icKey, icLabel) ->
+                            DropdownMenuItem(
+                                text = { Text(icLabel, fontSize = 13.sp, color = p.ink) },
+                                leadingIcon = { RuleGroupIcon(icKey, 18.dp) },
+                                onClick = {
+                                    gIcon = icKey
+                                    iconMenuOpen = false
+                                }
+                            )
                         }
                     }
                 }

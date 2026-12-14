@@ -232,37 +232,19 @@ window.RouteGlobe = (function () {
 
     const onDown = e => {
       isDragging = true;
-      dragMoved = false;
-      downX = lastX = e.clientX;
-      downY = lastY = e.clientY;
+      lastX = e.clientX;
+      lastY = e.clientY;
       try { canvas.setPointerCapture(e.pointerId); } catch {}
     };
     const onMove = e => {
-      const rect = canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      if (!isDragging) {
-        const hit = !activeState.connected && hitTargets.some(t => Math.hypot(mx - t.x, my - t.y) <= 14 || (mx >= t.bx && mx <= t.bx + t.bw && my >= t.by && my <= t.by + t.bh));
-        canvas.style.cursor = hit ? "pointer" : (activeState.connected ? "default" : "grab");
-        return;
-      }
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) dragMoved = true;
-      if (activeState.connected) return;
+      canvas.style.cursor = activeState.connected ? "default" : (isDragging ? "grabbing" : "grab");
+      if (!isDragging || activeState.connected) return;
       idleLon -= (e.clientX - lastX) * 0.35;
       idleLat = Math.max(-55, Math.min(65, idleLat + (e.clientY - lastY) * 0.25));
       lastX = e.clientX;
       lastY = e.clientY;
     };
-    const onUp = e => {
-      if (isDragging && !dragMoved && !activeState.connected && typeof activeState.onSelectProfile === "function") {
-        const rect = canvas.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
-        const hit = hitTargets.find(t => Math.hypot(mx - t.x, my - t.y) <= 16 || (mx >= t.bx && mx <= t.bx + t.bw && my >= t.by && my <= t.by + t.bh));
-        if (hit && hit.profileId) activeState.onSelectProfile(hit.profileId);
-      }
-      isDragging = false;
-    };
+    const onUp = () => { isDragging = false; };
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);

@@ -1079,12 +1079,7 @@ function buildGlobePayload(active, running) {
     lat: activeGeo?.lat,
     lon: activeGeo?.lon,
     idleNodes: [...grouped.values()],
-    secondaryNodes,
-    onSelectProfile: id => {
-      if (id && id !== model.settings?.activeProfile) {
-        run({action: "select-profile", id}, "Сервер выбран", true);
-      }
-    }
+    secondaryNodes
   };
 }
 

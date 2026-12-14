@@ -28,6 +28,17 @@ private const val DEG = PI / 180.0
 private data class GlobePoint(val lonRad: Double, val sinLat: Double, val cosLat: Double)
 private data class GlobeCountry(val code: String, val name: String, val rings: List<List<GlobePoint>>)
 
+data class GlobeNode(
+    val code: String,
+    val country: String,
+    val label: String,
+    val lat: Double,
+    val lon: Double,
+    val pingText: String = "",
+    val pingMs: Int = 0,
+    val selected: Boolean = false
+)
+
 private object WorldMapStore {
     @Volatile var cached: List<GlobeCountry>? = null
 
@@ -77,6 +88,8 @@ fun RealWorldGlobe(
     countryName: String = "",
     targetLat: Double = 50.1,
     targetLon: Double = 14.4,
+    idleNodes: List<GlobeNode> = emptyList(),
+    secondaryNodes: List<GlobeNode> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -181,11 +194,17 @@ fun RealWorldGlobe(
         }
 
         var highlightedCountry: GlobeCountry? = null
+        val secondaryCodes = secondaryNodes.map { it.code.uppercase() }.filter { it.isNotEmpty() && it != activeCode }.toSet()
+        val secondaryCountries = mutableListOf<GlobeCountry>()
         clipPath(sphereClip) {
             val landPath = Path()
             for (c in countries) {
                 if (c.code == activeCode && activeCode.isNotEmpty() && connectMix > 0.05) {
                     highlightedCountry = c
+                    continue
+                }
+                if (c.code in secondaryCodes && connectMix > 0.05) {
+                    secondaryCountries.add(c)
                     continue
                 }
                 for (ring in c.rings) {
@@ -197,7 +216,7 @@ fun RealWorldGlobe(
             drawPath(landPath, color = landFill)
             drawPath(landPath, color = landStroke, style = Stroke(width = 1.1f, join = StrokeJoin.Round))
 
-            // Highlight ONLY the connected country polygon in blue!
+            // Highlight connected primary country (blue) + secondary rule-group countries (cyan)
             highlightedCountry?.let { hc ->
                 val hiPath = Path()
                 for (ring in hc.rings) {
@@ -214,6 +233,22 @@ fun RealWorldGlobe(
                     style = Stroke(width = 2.0f, join = StrokeJoin.Round)
                 )
             }
+            for (sc in secondaryCountries) {
+                val scPath = Path()
+                for (ring in sc.rings) {
+                    traceClippedRing(scPath, ring, radius, cx, cy, rotLonRad, sinRLat, cosRLat)
+                }
+                val mix = connectMix.toFloat().coerceIn(0f, 1f)
+                drawPath(
+                    scPath,
+                    color = if (dark) Color(0xFF38BDF8).copy(alpha = 0.36f * mix) else Color(0xFF0EA5E9).copy(alpha = 0.28f * mix)
+                )
+                drawPath(
+                    scPath,
+                    color = if (dark) Color(0xFF7DD3FC).copy(alpha = 0.85f * mix) else Color(0xFF0284C7).copy(alpha = 0.78f * mix),
+                    style = Stroke(width = 1.6f, join = StrokeJoin.Round)
+                )
+            }
         }
 
         drawCircle(
@@ -223,26 +258,141 @@ fun RealWorldGlobe(
             style = Stroke(width = 1.4f)
         )
 
-        // Exact projected server dot + country name when connected
+        // Disconnected overview: show all server location dots + best ping pills
+        if (connectMix < 0.5 && idleNodes.isNotEmpty()) {
+            val idleAlpha = (1.0 - connectMix * 2.0).toFloat().coerceIn(0f, 1f)
+            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 24f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
+                alpha = (255 * idleAlpha).toInt()
+            }
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (dark) android.graphics.Color.argb((220 * idleAlpha).toInt(), 15, 17, 21)
+                else android.graphics.Color.argb((235 * idleAlpha).toInt(), 255, 255, 255)
+            }
+            val selBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb((240 * idleAlpha).toInt(), 37, 99, 235)
+            }
+            val placed = mutableListOf<android.graphics.RectF>()
+            for (node in idleNodes) {
+                val latR = node.lat * DEG
+                val dLon = node.lon * DEG - rotLonRad
+                val x3 = cos(latR) * sin(dLon)
+                val y3 = cosRLat * sin(latR) - sinRLat * cos(latR) * cos(dLon)
+                val z3 = sinRLat * sin(latR) + cosRLat * cos(latR) * cos(dLon)
+                if (z3 <= 0.08) continue
+                val sx = cx + radius * x3.toFloat()
+                val sy = cy - radius * y3.toFloat()
+                val ringColor = when {
+                    node.selected -> Color(0xFF3B82F6)
+                    node.pingMs in 1..149 -> Color(0xFF22C55E)
+                    else -> Color(0xFF94A3B8)
+                }
+                drawCircle(if (dark) Color(0xFF0F1115) else Color.White, radius = 6.5f, center = Offset(sx, sy), alpha = idleAlpha)
+                drawCircle(ringColor, radius = 4.5f, center = Offset(sx, sy), alpha = idleAlpha)
+
+                val tag = if (node.pingText.isNotBlank()) "${node.code.ifBlank { "SRV" }} · ${node.pingText}" else node.code.ifBlank { "SRV" }
+                val tw = pillPaint.measureText(tag)
+                val rect = android.graphics.RectF(sx + 10f, sy - 16f, sx + 10f + tw + 18f, sy + 16f)
+                if (placed.none { android.graphics.RectF.intersects(it, rect) }) {
+                    placed.add(rect)
+                    val nc = drawContext.canvas.nativeCanvas
+                    nc.drawRoundRect(rect, 16f, 16f, if (node.selected) selBgPaint else bgPaint)
+                    pillPaint.color = if (node.selected || dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
+                    pillPaint.alpha = (255 * idleAlpha).toInt()
+                    nc.drawText(tag, rect.left + 9f, rect.bottom - 8f, pillPaint)
+                }
+            }
+        }
+
+        // Exact projected primary server dot + arcs to secondary active servers when connected
         if (connectMix > 0.05) {
+            val mix = connectMix.toFloat().coerceIn(0f, 1f)
             val latR = targetLat * DEG
             val dLon = targetLon * DEG - rotLonRad
             val x3 = cos(latR) * sin(dLon)
             val y3 = cosRLat * sin(latR) - sinRLat * cos(latR) * cos(dLon)
             val z3 = sinRLat * sin(latR) + cosRLat * cos(latR) * cos(dLon)
+            val primarySx = cx + radius * x3.toFloat()
+            val primarySy = cy - radius * y3.toFloat()
+
+            // Great-circle arcs to secondary servers from enabled rule groups
+            if (secondaryNodes.isNotEmpty()) {
+                val v1x = cos(targetLat * DEG) * cos(targetLon * DEG)
+                val v1y = cos(targetLat * DEG) * sin(targetLon * DEG)
+                val v1z = sin(targetLat * DEG)
+                val arcColor = if (dark) Color(0xFF7DD3FC).copy(alpha = 0.85f * mix) else Color(0xFF0EA5E9).copy(alpha = 0.85f * mix)
+                for (sec in secondaryNodes) {
+                    val v2x = cos(sec.lat * DEG) * cos(sec.lon * DEG)
+                    val v2y = cos(sec.lat * DEG) * sin(sec.lon * DEG)
+                    val v2z = sin(sec.lat * DEG)
+                    val dot = (v1x * v2x + v1y * v2y + v1z * v2z).coerceIn(-1.0, 1.0)
+                    val omega = acos(dot)
+                    val arcPath = Path()
+                    var started = false
+                    val steps = 24
+                    for (s in 0..steps) {
+                        val t = s.toDouble() / steps
+                        val ax: Double
+                        val ay: Double
+                        val az: Double
+                        if (omega < 0.001) {
+                            ax = v1x; ay = v1y; az = v1z
+                        } else {
+                            val sinO = sin(omega)
+                            val w1 = sin((1.0 - t) * omega) / sinO
+                            val w2 = sin(t * omega) / sinO
+                            ax = w1 * v1x + w2 * v2x
+                            ay = w1 * v1y + w2 * v2y
+                            az = w1 * v1z + w2 * v2z
+                        }
+                        val len = sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(1e-6)
+                        val la = asin(az / len)
+                        val lo = atan2(ay, ax) - rotLonRad
+                        val lift = (1.0 + sin(t * PI) * 0.08).toFloat()
+                        val px3 = cos(la) * sin(lo)
+                        val py3 = cosRLat * sin(la) - sinRLat * cos(la) * cos(lo)
+                        val pz3 = sinRLat * sin(la) + cosRLat * cos(la) * cos(lo)
+                        if (pz3 > -0.05) {
+                            val px = cx + radius * lift * px3.toFloat()
+                            val py = cy - radius * lift * py3.toFloat()
+                            if (!started) { arcPath.moveTo(px, py); started = true } else arcPath.lineTo(px, py)
+                        } else started = false
+                    }
+                    drawPath(arcPath, color = arcColor, style = Stroke(width = 3.2f))
+
+                    val sLatR = sec.lat * DEG
+                    val sDLon = sec.lon * DEG - rotLonRad
+                    val sx3 = cos(sLatR) * sin(sDLon)
+                    val sy3 = cosRLat * sin(sLatR) - sinRLat * cos(sLatR) * cos(sDLon)
+                    val sz3 = sinRLat * sin(sLatR) + cosRLat * cos(sLatR) * cos(sDLon)
+                    if (sz3 > 0.0) {
+                        val ssx = cx + radius * sx3.toFloat()
+                        val ssy = cy - radius * sy3.toFloat()
+                        drawCircle(Color.White.copy(alpha = mix), radius = 6f, center = Offset(ssx, ssy))
+                        drawCircle(Color(0xFF38BDF8).copy(alpha = mix), radius = 4f, center = Offset(ssx, ssy))
+                        val sameCountry = sec.code.isNotEmpty() && activeCode.isNotEmpty() && sec.code.equals(activeCode, true)
+                        val tooClose = z3 > 0.0 && hypot((ssx - primarySx).toDouble(), (ssy - primarySy).toDouble()) < 90.0
+                        val secLabel = sec.country.ifBlank { sec.label }
+                        if (!sameCountry && !tooClose && secLabel.isNotBlank()) {
+                            labelPaint.alpha = (230 * mix).toInt()
+                            drawContext.canvas.nativeCanvas.drawText(secLabel, ssx, ssy + 38f, labelPaint)
+                        }
+                    }
+                }
+            }
+
             if (z3 > 0.0) {
-                val sx = cx + radius * x3.toFloat()
-                val sy = cy - radius * y3.toFloat()
                 val accent = if (dark) Color(0xFF3B82F6) else Color(0xFF247BD4)
-                val mix = connectMix.toFloat().coerceIn(0f, 1f)
-                drawCircle(accent.copy(alpha = 0.25f * mix), radius = 18f, center = Offset(sx, sy))
-                drawCircle(Color.White.copy(alpha = mix), radius = 6.5f, center = Offset(sx, sy))
-                drawCircle(accent.copy(alpha = mix), radius = 4.5f, center = Offset(sx, sy))
+                drawCircle(accent.copy(alpha = 0.25f * mix), radius = 18f, center = Offset(primarySx, primarySy))
+                drawCircle(Color.White.copy(alpha = mix), radius = 6.5f, center = Offset(primarySx, primarySy))
+                drawCircle(accent.copy(alpha = mix), radius = 4.5f, center = Offset(primarySx, primarySy))
 
                 val label = highlightedCountry?.name?.ifBlank { countryName } ?: countryName
                 if (label.isNotBlank()) {
                     labelPaint.alpha = (255 * mix).toInt()
-                    drawContext.canvas.nativeCanvas.drawText(label, sx, sy + 42f, labelPaint)
+                    drawContext.canvas.nativeCanvas.drawText(label, primarySx, primarySy + 42f, labelPaint)
                 }
             }
         }

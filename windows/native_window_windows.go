@@ -138,8 +138,13 @@ func (ui *nativeUI) terminate() {
 		return
 	}
 	ui.forceQuit.Store(true)
+	if ui.hwnd != 0 {
+		postMessageW.Call(ui.hwnd, wmClose, 0, 0)
+	}
 	if ui.wv != nil {
-		ui.wv.Terminate()
+		ui.wv.Dispatch(func() {
+			ui.wv.Terminate()
+		})
 	}
 }
 
