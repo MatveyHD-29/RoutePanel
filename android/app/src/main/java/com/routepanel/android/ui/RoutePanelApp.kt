@@ -144,6 +144,7 @@ fun RoutePanelApp(
                 SnackbarHost(hostState = snackbar) { data ->
                     val msg = data.visuals.message
                     val isError = msg.startsWith("Ошибка", ignoreCase = true) ||
+                        msg.startsWith("Ядро не запустилось", ignoreCase = true) ||
                         msg.contains("не удалось", ignoreCase = true) ||
                         msg.contains("Сначала добавьте", ignoreCase = true)
                     val bgColor = when {

@@ -235,8 +235,8 @@ object ConfManager {
         val dns = JSONObject()
             .put(
                 "servers", JSONArray()
-                    .put(JSONObject().put("type", "udp").put("tag", "dns-primary").put("server", "8.8.8.8").put("detour", "direct"))
-                    .put(JSONObject().put("type", "https").put("tag", "dns-doh").put("server", "1.1.1.1").put("detour", "direct"))
+                    .put(JSONObject().put("type", "udp").put("tag", "dns-primary").put("server", "8.8.8.8"))
+                    .put(JSONObject().put("type", "https").put("tag", "dns-doh").put("server", "1.1.1.1"))
             )
             .put("final", "dns-primary")
             .put("strategy", "ipv4_only")
@@ -296,7 +296,7 @@ object ConfManager {
 
         val experimental = JSONObject()
             .put("clash_api", JSONObject().put("external_controller", "127.0.0.1:$apiPort").put("secret", apiSecret))
-            .put("cache_file", JSONObject().put("enabled", true).put("path", cacheDbPath).put("store_rdrc", true))
+            .put("cache_file", JSONObject().put("enabled", true).put("path", cacheDbPath))
 
         return JSONObject()
             .put("log", JSONObject().put("level", "info").put("timestamp", true))
