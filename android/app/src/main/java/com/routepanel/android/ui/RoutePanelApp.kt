@@ -1183,6 +1183,7 @@ private fun SettingsScreen(
     val scope = rememberCoroutineScope()
     var showRawConf by remember { mutableStateOf(false) }
     var updating by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(-1) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
@@ -1197,13 +1198,18 @@ private fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clickable { Updater.openGithub(context) }
+                    ) {
                         Text("Обновления", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
                         Text(
                             when {
-                                updating -> "Скачивание обновления…"
+                                updating && downloadProgress in 0..100 -> "Скачивание обновления… $downloadProgress%"
+                                updating -> "Проверка / скачивание…"
                                 availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
-                                else -> "Текущая версия v${Updater.CURRENT_VERSION}"
+                                else -> "Версия v${Updater.CURRENT_VERSION} · GitHub"
                             },
                             fontSize = 12.sp,
                             color = if (availableUpdate?.available == true) p.accent else p.muted
@@ -1217,12 +1223,17 @@ private fun SettingsScreen(
                         if (updating) return@PillBtn
                         scope.launch {
                             updating = true
+                            downloadProgress = -1
                             try {
                                 val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
                                 onUpdateInfo(info)
                                 if (info.available && info.downloadUrl.isNotEmpty()) {
-                                    onNotify("Открываю загрузку v${info.latestVersion}…")
-                                    Updater.openUpdate(context, info.downloadUrl)
+                                    val res = Updater.downloadAndInstall(context, info.downloadUrl) { pct ->
+                                        downloadProgress = pct
+                                    }
+                                    if (res == Updater.InstallResult.NEED_PERMISSION) {
+                                        onNotify("Разрешите установку для RoutePanel и нажмите «Обновить» ещё раз")
+                                    }
                                 } else {
                                     onNotify("Установлена последняя версия v${info.currentVersion}")
                                 }
@@ -1230,6 +1241,7 @@ private fun SettingsScreen(
                                 onNotify("Ошибка: ${e.message}")
                             } finally {
                                 updating = false
+                                downloadProgress = -1
                             }
                         }
                     }

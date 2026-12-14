@@ -927,3 +927,18 @@ dialog h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .masked-input {
   -webkit-text-security: disc;
 }
+
+.version-link {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.version-link:hover {
+  opacity: 0.85;
+  text-decoration: underline;
+}
+.update-available-text {
+  color: var(--accent);
+  font-weight: 600;
+}

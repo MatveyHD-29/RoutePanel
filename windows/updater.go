@@ -16,9 +16,21 @@ import (
 )
 
 const (
-	appVersion = "1.1.3"
+	appVersion = "1.1.4"
 	githubRepo = "MatveyHD-29/RoutePanel"
 )
+
+func openExternalURL(url string) {
+	switch runtime.GOOS {
+	case "windows":
+		cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url)
+		_ = cmd.Start()
+	case "darwin":
+		_ = exec.Command("open", url).Start()
+	default:
+		_ = exec.Command("xdg-open", url).Start()
+	}
+}
 
 type updateInfo struct {
 	CurrentVersion string `json:"currentVersion"`
@@ -161,6 +173,7 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 		"  timeout /t 1 /nobreak >NUL\r\n"+
 		"  goto wait\r\n"+
 		")\r\n"+
+		"timeout /t 1 /nobreak >NUL\r\n"+
 		"move /Y \"%s\" \"%s\" >NUL\r\n"+
 		"start \"\" \"%s\"\r\n"+
 		"del \"%%~f0\"\r\n",

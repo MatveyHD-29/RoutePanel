@@ -2432,7 +2432,39 @@ function settings() {
       return btn;
     })
   );
+  const currentVer = $("app-version-pill")?.dataset.version || availableUpdate?.currentVersion || "1.1.4";
+  const updateStatusText = availableUpdate?.available
+    ? `Доступна новая версия v${availableUpdate.latestVersion}`
+    : `Текущая версия v${currentVer}`;
+  const updateCard = panel("Обновления",
+    children(element("div", undefined, "setting"),
+      children(element("div", undefined, "update-meta"),
+        element("span", updateStatusText, availableUpdate?.available ? "update-available-text" : "muted")
+      ),
+      button(availableUpdate?.available ? `Обновить до v${availableUpdate.latestVersion}` : "Проверить", async () => {
+        try {
+          if (availableUpdate?.available) {
+            notify(`Скачивание v${availableUpdate.latestVersion}… Приложение перезапустится автоматически.`, false, true);
+            await api("/api/action", {action: "apply-update"}, 95000);
+            setTimeout(() => window.close(), 150);
+            return;
+          }
+          const info = await api("/api/action", {action: "check-update"}, 12000);
+          availableUpdate = info;
+          if (info.available) {
+            notify(`Найдена новая версия v${info.latestVersion}! Нажмите «Обновить» для установки.`, false, true);
+            render();
+          } else {
+            notify(`Установлена последняя версия v${info.currentVersion}`, false, true);
+          }
+        } catch (err) {
+          notify(err.message, true);
+        }
+      }, availableUpdate?.available ? "primary" : undefined)
+    )
+  );
   return [
+    updateCard,
     panel("Трафик Windows",setting("Режим подключения",capture),
       element("p","TUN запускается с правами администратора. Локальный режим открывает прокси на 127.0.0.1.","muted")),
     panel("Приложение и подписки",
@@ -2440,25 +2472,6 @@ function settings() {
       setting("Автообновление подписок", subInterval),
       setting("Иконка приложения", iconChoices),
       children(element("div", undefined, "actions"),
-        button(availableUpdate?.available ? `Обновить до v${availableUpdate.latestVersion}` : "Проверить обновления", async () => {
-          try {
-            if (availableUpdate?.available) {
-              notify(`Скачивание v${availableUpdate.latestVersion}… Приложение перезапустится автоматически.`, false, true);
-              await api("/api/action", {action: "apply-update"}, 95000);
-              return;
-            }
-            const info = await api("/api/action", {action: "check-update"}, 12000);
-            availableUpdate = info;
-            if (info.available) {
-              notify(`Найдена новая версия v${info.latestVersion}! Нажмите «Обновить» для установки.`, false, true);
-              render();
-            } else {
-              notify(`Установлена последняя версия v${info.currentVersion}`, false, true);
-            }
-          } catch (err) {
-            notify(err.message, true);
-          }
-        }, availableUpdate?.available ? "primary" : undefined),
         button("Экспорт бэкапа (для Android)", async () => {
           try {
             const resp = await fetch("/api/backup");
@@ -2471,7 +2484,7 @@ function settings() {
         }),
         button("Завершить RoutePanel",async () => {
           await api("/api/action",{action:"quit"});
-          notify("RoutePanel завершает работу. Окно можно закрыть.", false, true);
+          setTimeout(() => window.close(), 150);
         }))),
     panel("Производительность",
       setting("Стратегия DNS",dnsStrategy),
@@ -2675,6 +2688,9 @@ async function checkUpdatesSilent() {
   } catch {}
 }
 
+$("app-version-pill")?.addEventListener("click", () => {
+  api("/api/action", {action: "open-github"}).catch(() => {});
+});
 setTimeout(checkUpdatesSilent, 4000);
 
 (async () => {

@@ -173,6 +173,11 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, result)
 		return
 	}
+	if input.Action == "open-github" {
+		openExternalURL("https://github.com/" + githubRepo)
+		respond(w, 200, object{"ok": true})
+		return
+	}
 	if input.Action == "check-update" {
 		info, err := checkForUpdate(r.Context())
 		if err != nil {
