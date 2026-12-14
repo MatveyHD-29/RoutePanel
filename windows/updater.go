@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	appVersion = "1.2.1"
+	appVersion = "2.0.0"
 	githubRepo = "MatveyHD-29/RoutePanel"
 )
 
@@ -189,6 +189,9 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 	_ = cmd.Process.Release()
 
 	time.AfterFunc(250*time.Millisecond, func() {
+		if activeNativeUI != nil {
+			activeNativeUI.terminate()
+		}
 		closeAppWindows()
 		select {
 		case app.closing <- struct{}{}:

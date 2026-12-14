@@ -167,22 +167,44 @@ func main() {
 	}
 	fmt.Println("RoutePanel:", address)
 	fmt.Println("sing-box:", app.binary)
-	if *visible {
-		closeAppWindows()
-		time.Sleep(150 * time.Millisecond)
-		if err := openWindow(address, *data, app.state.WindowWidth, app.state.WindowHeight); err != nil {
-			log.Print(err)
-		}
-	}
 	stopAuto := make(chan struct{})
 	go app.autoRefreshLoop(stopAuto)
 	watchSystemShutdown(app)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt)
-	select {
-	case <-signals:
-	case <-app.closing:
+
+	if *visible && runtime.GOOS == "windows" {
+		// Close any legacy Edge app windows if upgrading from v1.x
 		closeAppWindows()
+		go func() {
+			select {
+			case <-signals:
+			case <-app.closing:
+			}
+			if activeNativeUI != nil {
+				activeNativeUI.terminate()
+			}
+		}()
+		if !runNativeWindow(app, address, app.state.WindowWidth, app.state.WindowHeight, app.state.Theme == "dark") {
+			// Fallback if WebView2 Runtime is missing on an older machine
+			if err := openWindow(address, *data, app.state.WindowWidth, app.state.WindowHeight); err != nil {
+				log.Print(err)
+			}
+			select {
+			case <-signals:
+			case <-app.closing:
+			}
+		}
+	} else {
+		if *visible {
+			if err := openWindow(address, *data, app.state.WindowWidth, app.state.WindowHeight); err != nil {
+				log.Print(err)
+			}
+		}
+		select {
+		case <-signals:
+		case <-app.closing:
+		}
 	}
 	close(stopAuto)
 	app.mu.Lock()
@@ -204,16 +226,16 @@ func reopenRunningInstance(dir string) bool {
 	if !strings.HasPrefix(address, "http://127.0.0.1:") {
 		return false
 	}
-	width, height := 1280, 800
-	if stateRaw, err := os.ReadFile(filepath.Join(dir, "state.json")); err == nil {
-		var saved state
-		if json.Unmarshal(stateRaw, &saved) == nil {
-			if saved.WindowWidth >= 640 && saved.WindowHeight >= 480 {
-				width, height = saved.WindowWidth, saved.WindowHeight
-			}
+	showURL := strings.Replace(address, "/enter?", "/show?", 1)
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	resp, err := client.Get(showURL)
+	if err == nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return true
 		}
 	}
-	return openWindow(address, dir, width, height) == nil
+	return false
 }
 
 func resolveCoreBinary(explicit string) (string, error) {
@@ -371,6 +393,16 @@ func (app *application) handler() http.Handler {
 		http.SetCookie(w, &http.Cookie{Name: "routepanel_" + strings.TrimPrefix(r.Host, "127.0.0.1:"), Value: app.token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
+	mux.HandleFunc("GET /show", func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("key")), []byte(app.token)) != 1 {
+			http.Error(w, "Недоступно", http.StatusForbidden)
+			return
+		}
+		if activeNativeUI != nil {
+			activeNativeUI.show()
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("GET /api/state", app.getState)
 	mux.HandleFunc("GET /api/runtime", app.getRuntime)
 	mux.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
@@ -430,7 +462,7 @@ func (app *application) handler() http.Handler {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if r.URL.Path != "/enter" {
+		if r.URL.Path != "/enter" && r.URL.Path != "/show" {
 			cookie, err := r.Cookie("routepanel_" + strings.TrimPrefix(r.Host, "127.0.0.1:"))
 			if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(app.token)) != 1 ||
 				r.Method != "GET" && r.Header.Get("Origin") != app.base {

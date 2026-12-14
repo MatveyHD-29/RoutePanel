@@ -478,6 +478,9 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return out, nil
 		}
 		app.state.Theme = input.Value
+		if activeNativeUI != nil {
+			activeNativeUI.setTheme(input.Value == "dark")
+		}
 	case "autostart":
 		if err := setAutoStart(input.Enabled); err != nil {
 			return nil, err
