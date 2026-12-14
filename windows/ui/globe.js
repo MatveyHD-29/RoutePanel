@@ -492,7 +492,7 @@ window.RouteGlobe = (function () {
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Secondary node dot + country/server pill
+          // Secondary node dot + country pill (skip duplicate label if same country or overlapping primary)
           const sp = project(sec.lat, sec.lon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
           if (sp.z > 0.02) {
             ctx.beginPath();
@@ -503,8 +503,12 @@ window.RouteGlobe = (function () {
             ctx.strokeStyle = "#38bdf8";
             ctx.stroke();
 
-            const secTitle = sec.country || sec.label || sec.countryCode || "";
-            if (connectMix > 0.35 && secTitle) {
+            const secCode = (sec.countryCode || "").toUpperCase();
+            const primaryPtCheck = project(activeState.lat, activeState.lon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
+            const tooClose = primaryPtCheck.z > 0 && Math.hypot(sp.x - primaryPtCheck.x, sp.y - primaryPtCheck.y) < 60;
+            const sameCountry = Boolean(secCode && activeCode && secCode === activeCode);
+            const secTitle = sec.country || sec.label || secCode || "";
+            if (connectMix > 0.35 && secTitle && !sameCountry && !tooClose) {
               ctx.save();
               ctx.globalAlpha = Math.min(1, (connectMix - 0.35) / 0.65);
               ctx.font = "600 11px Inter, 'Segoe UI', sans-serif";

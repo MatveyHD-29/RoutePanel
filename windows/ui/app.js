@@ -1149,6 +1149,7 @@ async function pingServerList(items) {
       renderRightSidebar();
       await pingProfile(p, null);
       renderRightSidebar();
+      syncShell();
     }
   });
   await Promise.all(workers);
@@ -1381,19 +1382,16 @@ function home() {
   const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, pingCard);
   telemetry.id = "home-telemetry";
 
-  // 3. Compact Mode Bar (zero scroll, no duplicate nav buttons)
+  // 3. Compact Mode Bar (zero scroll, clean selectors only)
   const mode = select(modeLabels, s.mode, value => run({action: "mode", value}));
   const configs = Object.fromEntries((s.documents || []).map(doc => [doc.name, doc.name]));
   const file = select(configs, s.activeDoc, value => run({action: "active-document", name: value}, "Файл правил выбран"));
   const capture = select(captureLabels, s.capture, value => run({action: "listen", value}));
   for (const field of [mode, file, capture]) field.disabled = running || !field.options.length;
-  const probe = button("Проверить сайт", probeDialog);
-  probe.disabled = !running;
   const modeBar = children(element("section", undefined, "home-mode-bar"),
     mode,
     ...(s.mode === "rules" && Object.keys(configs).length ? [file] : []),
-    capture,
-    children(element("div", undefined, "actions"), probe));
+    capture);
 
   const issues = broken ? panel("Файл требует настройки",
     element("p", "Подключение приостановлено: часть правил или групп нельзя применить.", "muted"),
@@ -2953,6 +2951,13 @@ $("app-version-pill")?.addEventListener("click", () => {
 });
 setTimeout(checkUpdatesSilent, 4000);
 
+let initialAutoPingDone = false;
+async function autoPingUnmeasured() {
+  const profiles = (model.settings?.profiles || []).filter(p => !delays.has(p.id));
+  if (!profiles.length) return;
+  await pingServerList(profiles);
+}
+
 // Auto-refresh active server latency every 15s while connected
 setInterval(async () => {
   if (!current.running || document.hidden || pending) return;
@@ -2971,6 +2976,10 @@ setInterval(async () => {
   try {
     await updateState();
     await pollRuntime();
+    if (!initialAutoPingDone) {
+      initialAutoPingDone = true;
+      setTimeout(autoPingUnmeasured, 1000);
+    }
     async function refresh() {
       if (!pending && !document.hidden) await pollRuntime();
       setTimeout(refresh,1500);
