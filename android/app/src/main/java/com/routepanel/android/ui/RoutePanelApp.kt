@@ -140,7 +140,60 @@ fun RoutePanelApp(
     RoutePanelTheme(darkTheme = p.isDark) {
         Scaffold(
             containerColor = p.page,
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbarHost = {
+                SnackbarHost(hostState = snackbar) { data ->
+                    val msg = data.visuals.message
+                    val isError = msg.startsWith("Ошибка", ignoreCase = true) ||
+                        msg.contains("не удалось", ignoreCase = true) ||
+                        msg.contains("Сначала добавьте", ignoreCase = true)
+                    val bgColor = when {
+                        isError && p.isDark -> Color(0xFF2B1416)
+                        isError -> Color(0xFFFEF2F2)
+                        else -> p.page
+                    }
+                    val borderColor = if (isError) Color(0x73DC2626) else p.accent.copy(alpha = 0.42f)
+                    val textColor = when {
+                        isError && p.isDark -> Color(0xFFFECACA)
+                        isError -> Color(0xFF991B1B)
+                        else -> p.ink
+                    }
+                    val dotColor = if (isError) Color(0xFFDC2626) else p.accent
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            onClick = { data.dismiss() },
+                            shape = RoundedCornerShape(999.dp),
+                            color = bgColor,
+                            border = BorderStroke(1.dp, borderColor),
+                            shadowElevation = 10.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = msg,
+                                    color = textColor,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 3
+                                )
+                            }
+                        }
+                    }
+                }
+            },
             topBar = {
                 Column(Modifier.fillMaxWidth().background(p.page).statusBarsPadding()) {
                     Row(
