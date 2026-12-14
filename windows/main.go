@@ -398,6 +398,7 @@ func (app *application) handler() http.Handler {
 			html = strings.ReplaceAll(html, `href="/icon.svg"`, `href="`+iconPath+`"`)
 			html = strings.ReplaceAll(html, `src="/icon.svg"`, `src="`+iconPath+`"`)
 		}
+		html = strings.ReplaceAll(html, `__APP_VERSION__`, appVersion)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, html)
 	})
@@ -460,6 +461,44 @@ func openProxiedBrowser(dir string, port int, address string) error {
 	return command.Process.Release()
 }
 
+func configureEdgeProfile(profileDir string) {
+	defaultDir := filepath.Join(profileDir, "Default")
+	if err := os.MkdirAll(defaultDir, 0700); err != nil {
+		return
+	}
+	prefsPath := filepath.Join(defaultDir, "Preferences")
+	prefs := map[string]any{}
+	if raw, err := os.ReadFile(prefsPath); err == nil {
+		_ = json.Unmarshal(raw, &prefs)
+	}
+	ensureMap := func(m map[string]any, key string) map[string]any {
+		if sub, ok := m[key].(map[string]any); ok {
+			return sub
+		}
+		sub := map[string]any{}
+		m[key] = sub
+		return sub
+	}
+	prefs["credentials_enable_service"] = false
+	prefs["credentials_enable_autosignin"] = false
+	profile := ensureMap(prefs, "profile")
+	profile["password_manager_enabled"] = false
+	profile["password_manager_leak_detection"] = false
+	contentSettings := ensureMap(profile, "default_content_setting_values")
+	contentSettings["notifications"] = 2
+	autofill := ensureMap(prefs, "autofill")
+	autofill["enabled"] = false
+	autofill["profile_enabled"] = false
+	autofill["credit_card_enabled"] = false
+	translate := ensureMap(prefs, "translate")
+	translate["enabled"] = false
+	downloadBubble := ensureMap(prefs, "download_bubble")
+	downloadBubble["partial_view_enabled"] = false
+	if out, err := json.Marshal(prefs); err == nil {
+		_ = os.WriteFile(prefsPath, out, 0600)
+	}
+}
+
 func openWindow(address, dir string, width, height int) error {
 	if width < 640 || width > 3840 {
 		width = 1280
@@ -470,12 +509,19 @@ func openWindow(address, dir string, width, height int) error {
 	switch runtime.GOOS {
 	case "windows":
 		if edge := edgePath(); edge != "" {
+			profileDir := filepath.Join(dir, "interface")
+			configureEdgeProfile(profileDir)
 			command := exec.Command(edge,
 				"--app="+address,
-				"--user-data-dir="+filepath.Join(dir, "interface"),
+				"--user-data-dir="+profileDir,
 				fmt.Sprintf("--window-size=%d,%d", width, height),
 				"--no-first-run",
-				"--disable-features=msDownloadsHub,DownloadBubble,DownloadBubbleV2",
+				"--no-default-browser-check",
+				"--disable-notifications",
+				"--disable-save-password-bubble",
+				"--disable-translate",
+				"--disable-sync",
+				"--disable-features=msDownloadsHub,DownloadBubble,DownloadBubbleV2,Translate,TranslateUI,AutofillServerCommunication,PasswordGeneration,msEdgePasswordManager,msEdgeAutoFill,msWallet,msEdgeSidebarV2,GlobalMediaControls",
 			)
 			if err := command.Start(); err == nil {
 				return command.Process.Release()

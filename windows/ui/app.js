@@ -451,9 +451,20 @@ function select(options, selected, change) {
 
 function input(type, placeholder, initial = "") {
   const field = element("input");
-  field.type = type;
+  if (type === "password") {
+    field.type = "text";
+    field.className = "masked-input";
+  } else {
+    field.type = type;
+  }
   field.placeholder = placeholder;
   field.value = initial;
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.setAttribute("autocapitalize", "off");
+  field.setAttribute("autocorrect", "off");
+  field.setAttribute("data-lpignore", "true");
+  field.setAttribute("data-form-type", "other");
   return field;
 }
 
@@ -629,7 +640,6 @@ function serverForm(container, profile = {}, copy = false) {
 
     function textField(parent, key, label, value, fieldType = "text") {
       const field = input(fieldType,"",value);
-      if (fieldType === "password") field.autocomplete = "new-password";
       return control(parent,key,label,field);
     }
 

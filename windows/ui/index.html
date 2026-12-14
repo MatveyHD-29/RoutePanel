@@ -104,7 +104,7 @@
       </nav>
 
       <div class="sidebar-footer">
-        <span class="privacy-pill">Локально</span>
+        <span class="privacy-pill" id="app-version-pill">v__APP_VERSION__</span>
         <span>sing-box</span>
       </div>
     </aside>
@@ -140,7 +140,7 @@
             <circle cx="11" cy="11" r="7"/>
             <line x1="21" y1="21" x2="16.65" y2="16.65"/>
           </svg>
-          <input type="text" class="search-input" id="server-search" placeholder="Поиск сервера..." aria-label="Поиск сервера">
+          <input type="text" class="search-input" id="server-search" placeholder="Поиск сервера..." aria-label="Поиск сервера" autocomplete="off" spellcheck="false">
         </div>
 
         <div class="filter-tabs" id="server-filters" role="tablist" aria-label="Фильтр протоколов">
@@ -158,7 +158,7 @@
   <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
 
   <dialog id="modal" aria-labelledby="modal-title">
-    <form method="dialog" id="modal-form">
+    <form method="dialog" id="modal-form" autocomplete="off">
       <header>
         <h2 id="modal-title"></h2>
         <button type="button" class="icon" id="close-modal" aria-label="Закрыть">×</button>

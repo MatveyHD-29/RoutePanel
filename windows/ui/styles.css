@@ -923,3 +923,7 @@ dialog h2 { margin: 0; font-size: 16px; font-weight: 600; }
   .nav-item { padding: 0 10px; font-size: 12px; gap: 6px; height: 32px; }
   .nav-item svg { width: 15px; height: 15px; }
 }
+
+.masked-input {
+  -webkit-text-security: disc;
+}
