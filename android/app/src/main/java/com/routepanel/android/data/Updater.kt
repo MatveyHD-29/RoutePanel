@@ -2,16 +2,15 @@ package com.routepanel.android.data
 
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.FileProvider
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 object Updater {
-    const val CURRENT_VERSION = "1.1.0"
+    const val CURRENT_VERSION = "1.1.2"
     const val GITHUB_REPO = "MatveyHD-29/RoutePanel"
 
     data class UpdateInfo(
@@ -65,6 +64,9 @@ object Updater {
                 }
             }
         }
+        if (dlUrl.isEmpty()) {
+            dlUrl = obj.optString("html_url")
+        }
         UpdateInfo(
             currentVersion = CURRENT_VERSION,
             latestVersion = latest,
@@ -73,28 +75,9 @@ object Updater {
         )
     }
 
-    suspend fun downloadAndInstall(context: Context, downloadUrl: String) = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val apk = File(dir, "RoutePanel-update.apk")
-        val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 90000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "RoutePanel-Android/$CURRENT_VERSION")
-        }
-        if (conn.responseCode !in 200..299) {
-            val code = conn.responseCode
-            conn.disconnect()
-            error("Ошибка скачивания HTTP $code")
-        }
-        conn.inputStream.use { input ->
-            apk.outputStream().use { output -> input.copyTo(output, 65536) }
-        }
-        conn.disconnect()
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    fun openUpdate(context: Context, downloadUrl: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
     }

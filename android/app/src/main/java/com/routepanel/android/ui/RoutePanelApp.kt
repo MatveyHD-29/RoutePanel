@@ -1221,8 +1221,8 @@ private fun SettingsScreen(
                                 val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
                                 onUpdateInfo(info)
                                 if (info.available && info.downloadUrl.isNotEmpty()) {
-                                    onNotify("Скачивание v${info.latestVersion}…")
-                                    Updater.downloadAndInstall(context, info.downloadUrl)
+                                    onNotify("Открываю загрузку v${info.latestVersion}…")
+                                    Updater.openUpdate(context, info.downloadUrl)
                                 } else {
                                     onNotify("Установлена последняя версия v${info.currentVersion}")
                                 }
