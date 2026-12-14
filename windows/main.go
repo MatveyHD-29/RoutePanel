@@ -253,7 +253,7 @@ func randomID() string {
 }
 
 func (app *application) load() error {
-	app.state = state{Mode: "rules", Capture: "local"}
+	app.state = state{Mode: "rules", Capture: "system"}
 	data, err := os.ReadFile(filepath.Join(app.dir, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
