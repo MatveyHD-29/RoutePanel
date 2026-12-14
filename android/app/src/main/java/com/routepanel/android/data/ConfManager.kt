@@ -208,6 +208,8 @@ object ConfManager {
             val tag = "node-${p.id}"
             val ob = JSONObject(p.outboundJson)
             ob.put("tag", tag)
+            // Mobile LTE/5G networks often drop TCP Fast Open SYN+data packets
+            ob.remove("tcp_fast_open")
             outbounds.put(ob)
             allNodeTags.add(tag)
             tagByName[p.id] = tag
@@ -227,11 +229,14 @@ object ConfManager {
             )
         }
 
+        val activeProfile = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
+        val activeIsHttp = activeProfile?.type.equals("http", ignoreCase = true)
+
         val dns = JSONObject()
             .put(
                 "servers", JSONArray()
-                    .put(JSONObject().put("type", "udp").put("tag", "dns-primary").put("server", "8.8.8.8"))
-                    .put(JSONObject().put("type", "https").put("tag", "dns-doh").put("server", "1.1.1.1"))
+                    .put(JSONObject().put("type", "udp").put("tag", "dns-primary").put("server", "8.8.8.8").put("detour", "direct"))
+                    .put(JSONObject().put("type", "https").put("tag", "dns-doh").put("server", "1.1.1.1").put("detour", "direct"))
             )
             .put("final", "dns-primary")
             .put("strategy", "ipv4_only")
@@ -242,12 +247,18 @@ object ConfManager {
                 .put("tag", "mixed-in")
                 .put("listen", "127.0.0.1")
                 .put("listen_port", proxyPort)
-                .put("tcp_fast_open", true)
         )
 
         val rawRules = mutableListOf<JSONObject>()
         rawRules.add(JSONObject().put("action", "sniff").put("timeout", "300ms"))
         rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
+        if (activeIsHttp) {
+            // HTTP proxies do not support UDP/QUIC; rejecting QUIC forces instant fallback to HTTPS/TCP
+            rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
+            if (state.mode == "proxy") {
+                rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))
+            }
+        }
 
         var finalOutbound = when (state.mode) {
             "direct" -> "direct"

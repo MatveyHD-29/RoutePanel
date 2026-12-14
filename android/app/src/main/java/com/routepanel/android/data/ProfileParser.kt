@@ -79,7 +79,6 @@ object ProfileParser {
                 out.put("type", "http")
                 if (user.isNotEmpty()) out.put("username", user)
                 if (pass.isNotEmpty()) out.put("password", pass)
-                out.put("tcp_fast_open", true)
                 out.put("connect_timeout", "5s")
                 if (scheme == "https") {
                     out.put("tls", buildTls(uri, host, true))
@@ -91,7 +90,6 @@ object ProfileParser {
                 out.put("version", "5")
                 if (user.isNotEmpty()) out.put("username", user)
                 if (pass.isNotEmpty()) out.put("password", pass)
-                out.put("tcp_fast_open", true)
                 out.put("connect_timeout", "5s")
             }
             "vless" -> {

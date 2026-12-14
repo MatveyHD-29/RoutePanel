@@ -285,7 +285,11 @@ fun RoutePanelApp(
                                 onRequestConnect()
                             }
                         },
-                        onSelectMode = { m -> repository.update { it.copy(mode = m) } },
+                        onSelectMode = { m ->
+                            val changed = state.mode != m
+                            repository.update { it.copy(mode = m) }
+                            if (changed && runtime.connected) onRequestConnect()
+                        },
                         onOpenServers = { tab = 1 }
                     )
                     1 -> ServersScreen(
@@ -294,8 +298,15 @@ fun RoutePanelApp(
                         pings = pings,
                         repository = repository,
                         onSelectProfile = { prof ->
+                            val prev = state.profiles.find { it.id == state.activeProfileId }
                             repository.update { it.copy(activeProfileId = prof.id) }
-                            if (runtime.connected) onSwitchLiveProxy("node-${prof.id}")
+                            if (runtime.connected) {
+                                if (prev?.type.equals("http", true) || prof.type.equals("http", true)) {
+                                    onRequestConnect()
+                                } else {
+                                    onSwitchLiveProxy("node-${prof.id}")
+                                }
+                            }
                         },
                         onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                     )
