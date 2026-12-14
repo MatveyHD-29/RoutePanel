@@ -1228,12 +1228,8 @@ private fun SettingsScreen(
                                 val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
                                 onUpdateInfo(info)
                                 if (info.available && info.downloadUrl.isNotEmpty()) {
-                                    val res = Updater.downloadAndInstall(context, info.downloadUrl) { pct ->
-                                        downloadProgress = pct
-                                    }
-                                    if (res == Updater.InstallResult.NEED_PERMISSION) {
-                                        onNotify("Разрешите установку для RoutePanel и нажмите «Обновить» ещё раз")
-                                    }
+                                    onNotify("Открываю загрузку v${info.latestVersion}…")
+                                    Updater.openUpdate(context, info.downloadUrl)
                                 } else {
                                     onNotify("Установлена последняя версия v${info.currentVersion}")
                                 }
