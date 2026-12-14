@@ -1,0 +1,427 @@
+package com.routepanel.android.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import com.routepanel.android.MainActivity
+import com.routepanel.android.data.AppRepository
+import com.routepanel.android.data.ConfManager
+import com.routepanel.android.data.RecordedDomainGroup
+import com.routepanel.android.data.RecordedHost
+import com.routepanel.android.data.RuntimeState
+import hev.htproxy.TProxyService
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.ServerSocket
+import java.net.URL
+import java.util.UUID
+
+class RoutePanelVpnService : VpnService() {
+
+    companion object {
+        const val ACTION_START = "com.routepanel.android.START"
+        const val ACTION_STOP = "com.routepanel.android.STOP"
+        const val ACTION_SWITCH_PROXY = "com.routepanel.android.SWITCH_PROXY"
+        const val EXTRA_NODE_TAG = "node_tag"
+        private const val CHANNEL_ID = "routepanel_vpn"
+        private const val NOTIF_ID = 1001
+
+        private val _runtime = MutableStateFlow(RuntimeState())
+        val runtime: StateFlow<RuntimeState> = _runtime.asStateFlow()
+
+        fun start(context: Context) {
+            val intent = Intent(context, RoutePanelVpnService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun stop(context: Context) {
+            if (!_runtime.value.connected && !_runtime.value.connecting) return
+            val intent = Intent(context, RoutePanelVpnService::class.java).setAction(ACTION_STOP)
+            runCatching { context.startService(intent) }
+        }
+
+        fun switchProxy(context: Context, nodeTag: String) {
+            if (!_runtime.value.connected) return
+            val intent = Intent(context, RoutePanelVpnService::class.java)
+                .setAction(ACTION_SWITCH_PROXY)
+                .putExtra(EXTRA_NODE_TAG, nodeTag)
+            runCatching { context.startService(intent) }
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var tunInterface: ParcelFileDescriptor? = null
+    private var coreProcess: Process? = null
+    private var pollJob: Job? = null
+    @Volatile private var tproxyStarted = false
+    private val stopLock = Any()
+    private var apiPort = 0
+    private var apiSecret = ""
+    private val logLines = ArrayDeque<String>(400)
+    private val domainHits = linkedMapOf<String, Pair<String, Int>>()
+    private val logHostRegex = Regex("""inbound(?: packet)? connection to ([a-zA-Z0-9.-]+):\d+""")
+    private val logMatchRegex = Regex("""=> route\(([^,)]+)""")
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                scope.launch {
+                    stopVpnInternal()
+                    val logsSnap = synchronized(logLines) { logLines.toList() }
+                    val recSnap = buildRecordedGroups()
+                    withContext(Dispatchers.Main) {
+                        _runtime.value = RuntimeState(connected = false, connecting = false, logs = logsSnap, recordedDomains = recSnap)
+                        notifyExternalUi()
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                        stopSelf()
+                    }
+                }
+            }
+            ACTION_SWITCH_PROXY -> {
+                val tag = intent.getStringExtra(EXTRA_NODE_TAG) ?: return START_STICKY
+                scope.launch { callClashPut("/proxies/proxy", JSONObject().put("name", tag).toString()) }
+            }
+            else -> {
+                startForeground(NOTIF_ID, buildNotification("Подключение…"))
+                scope.launch { startVpn() }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.launch { stopVpnInternal() }
+        super.onDestroy()
+    }
+
+    override fun onRevoke() {
+        scope.launch {
+            stopVpnInternal()
+            withContext(Dispatchers.Main) {
+                _runtime.value = RuntimeState(connected = false, connecting = false)
+                notifyExternalUi()
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
+        }
+    }
+
+    private fun notifyExternalUi() {
+        runCatching { RoutePanelWidgetProvider.updateAll(applicationContext) }
+        runCatching { RoutePanelTileService.requestUpdate(applicationContext) }
+    }
+
+    private suspend fun startVpn() {
+        stopVpnInternal()
+        _runtime.value = RuntimeState(connecting = true)
+        notifyExternalUi()
+        try {
+            val repo = AppRepository(applicationContext)
+            val state = repo.state.value
+            val proxyPort = freePort()
+            apiPort = freePort()
+            apiSecret = UUID.randomUUID().toString().replace("-", "")
+
+            val cacheDb = File(filesDir, "cache.db").absolutePath
+            val configJson = ConfManager.compileSingBoxConfig(state, proxyPort, apiPort, apiSecret, cacheDb)
+            val configFile = File(filesDir, "sing-box-config.json")
+            configFile.writeText(configJson.toString(2))
+
+            val sbBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
+            if (!sbBin.exists()) error("Не найдено ядро libsingbox.so")
+
+            val proc = ProcessBuilder(sbBin.absolutePath, "run", "-c", configFile.absolutePath)
+                .directory(filesDir)
+                .redirectErrorStream(true)
+                .start()
+            coreProcess = proc
+
+            scope.launch {
+                runCatching {
+                    proc.inputStream.bufferedReader().useLines { lines ->
+                        lines.forEach { rawLine ->
+                            val line = rawLine.replace(Regex("\u001B\\[[0-9;]*m"), "")
+                            synchronized(logLines) {
+                                if (logLines.size >= 350) logLines.removeFirst()
+                                logLines.addLast(line)
+                            }
+                            logHostRegex.find(line)?.groupValues?.getOrNull(1)?.lowercase()?.let { h ->
+                                if (h.contains('.') && !h.all { it.isDigit() || it == '.' }) {
+                                    synchronized(domainHits) {
+                                        val prev = domainHits[h]
+                                        domainHits[h] = (prev?.first ?: "PROXY") to ((prev?.second ?: 0) + 1)
+                                        if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            var ready = false
+            for (i in 0 until 40) {
+                if (!proc.isAlive) break
+                if (callClashGet("/version") != null) {
+                    ready = true
+                    break
+                }
+                delay(120)
+            }
+            if (!ready) {
+                val tail = synchronized(logLines) { logLines.takeLast(4).joinToString("\n") }
+                error("Ядро не запустилось: $tail")
+            }
+
+            val builder = Builder()
+                .setSession("RoutePanel")
+                .setMtu(1500)
+                .addAddress("10.10.10.2", 30)
+                .addRoute("0.0.0.0", 0)
+                .addDnsServer("1.1.1.1")
+                .addDnsServer("8.8.8.8")
+
+            // Per-app split tunneling
+            when {
+                state.appFilterMode == "only" && state.selectedApps.isNotEmpty() -> {
+                    for (pkg in state.selectedApps) {
+                        if (pkg != packageName) runCatching { builder.addAllowedApplication(pkg) }
+                    }
+                }
+                state.appFilterMode == "bypass" && state.selectedApps.isNotEmpty() -> {
+                    runCatching { builder.addDisallowedApplication(packageName) }
+                    for (pkg in state.selectedApps) {
+                        if (pkg != packageName) runCatching { builder.addDisallowedApplication(pkg) }
+                    }
+                }
+                else -> {
+                    runCatching { builder.addDisallowedApplication(packageName) }
+                }
+            }
+
+            val tun = builder.establish() ?: error("Не удалось создать VPN-интерфейс")
+            tunInterface = tun
+
+            val tproxyConf = File(filesDir, "tproxy.yml")
+            tproxyConf.writeText(
+                """
+                tunnel:
+                  mtu: 1500
+                socks5:
+                  port: $proxyPort
+                  address: 127.0.0.1
+                  udp: 'udp'
+                misc:
+                  task-stack-size: 81920
+                  connect-timeout: 5000
+                  read-write-timeout: 60000
+                  log-level: warn
+                """.trimIndent() + "\n"
+            )
+            TProxyService.TProxyStartService(tproxyConf.absolutePath, tun.fd)
+            tproxyStarted = true
+
+            val activeName = state.profiles.find { it.id == state.activeProfileId }?.name ?: "RoutePanel"
+            updateNotification("Подключено · $activeName")
+            val started = System.currentTimeMillis()
+            _runtime.value = RuntimeState(connected = true, connecting = false, startedAtMs = started)
+            notifyExternalUi()
+            startTelemetryPoll(started)
+        } catch (e: Exception) {
+            stopVpnInternal()
+            withContext(Dispatchers.Main) {
+                _runtime.value = RuntimeState(connected = false, connecting = false, error = e.message ?: "Ошибка подключения")
+                notifyExternalUi()
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
+        }
+    }
+
+    private fun startTelemetryPoll(startedAtMs: Long) {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            var lastDown = 0L
+            var lastUp = 0L
+            var lastAt = System.currentTimeMillis()
+            var ticks = 0
+            while (isActive) {
+                delay(1800)
+                ticks++
+                if (coreProcess?.isAlive != true) {
+                    _runtime.value = _runtime.value.copy(connected = false, connecting = false)
+                    notifyExternalUi()
+                    break
+                }
+                val raw = callClashGet("/connections")
+                val now = System.currentTimeMillis()
+                var down = lastDown
+                var up = lastUp
+                if (raw != null) {
+                    runCatching {
+                        val obj = JSONObject(raw)
+                        down = obj.optLong("downloadTotal", down)
+                        up = obj.optLong("uploadTotal", up)
+                        val conns = obj.optJSONArray("connections")
+                        if (conns != null) {
+                            for (i in 0 until conns.length()) {
+                                val c = conns.getJSONObject(i)
+                                val meta = c.optJSONObject("metadata") ?: continue
+                                val host = meta.optString("host").trim().lowercase()
+                                if (host.isEmpty() || host.all { it.isDigit() || it == '.' }) continue
+                                val chains = c.optJSONArray("chains")
+                                val route = if (chains != null && chains.length() > 0) chains.optString(0) else "—"
+                                synchronized(domainHits) {
+                                    val prev = domainHits[host]
+                                    domainHits[host] = route to ((prev?.second ?: 0) + 1)
+                                    if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
+                                }
+                            }
+                        }
+                    }
+                }
+                val dt = ((now - lastAt).coerceAtLeast(100)) / 1000.0
+                val downMbps = if (down >= lastDown) ((down - lastDown) * 8.0) / dt / 1_000_000.0 else 0.0
+                val upMbps = if (up >= lastUp) ((up - lastUp) * 8.0) / dt / 1_000_000.0 else 0.0
+                lastDown = down
+                lastUp = up
+                lastAt = now
+
+                val logsCopy = synchronized(logLines) { logLines.toList() }
+                val grouped = buildRecordedGroups()
+                _runtime.value = RuntimeState(
+                    connected = true,
+                    connecting = false,
+                    startedAtMs = startedAtMs,
+                    downBytes = down,
+                    upBytes = up,
+                    downMbps = downMbps,
+                    upMbps = upMbps,
+                    logs = logsCopy,
+                    recordedDomains = grouped
+                )
+                if (ticks % 3 == 0) {
+                    runCatching { RoutePanelWidgetProvider.updateAll(applicationContext) }
+                }
+            }
+        }
+    }
+
+    private fun buildRecordedGroups(): List<RecordedDomainGroup> {
+        val snap = synchronized(domainHits) { domainHits.toMap() }
+        val byBase = linkedMapOf<String, MutableList<RecordedHost>>()
+        for ((host, pair) in snap) {
+            val base = baseDomain(host)
+            byBase.getOrPut(base) { mutableListOf() }.add(RecordedHost(host, pair.first, pair.second))
+        }
+        return byBase.map { (base, hosts) ->
+            RecordedDomainGroup(
+                baseDomain = base,
+                lastRoute = hosts.lastOrNull()?.lastRoute ?: "—",
+                hits = hosts.sumOf { it.hits },
+                hosts = hosts.sortedByDescending { it.hits }
+            )
+        }.sortedByDescending { it.hits }
+    }
+
+    private fun baseDomain(host: String): String {
+        val parts = host.split('.').filter { it.isNotEmpty() }
+        return if (parts.size <= 2) host else parts.takeLast(2).joinToString(".")
+    }
+
+    private fun stopVpnInternal() {
+        synchronized(stopLock) {
+            pollJob?.cancel()
+            pollJob = null
+            if (tproxyStarted) {
+                tproxyStarted = false
+                runCatching { TProxyService.TProxyStopService() }
+            }
+            runCatching { tunInterface?.close() }
+            tunInterface = null
+            runCatching { coreProcess?.destroy() }
+            coreProcess = null
+        }
+    }
+
+    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+
+    private fun callClashGet(path: String): String? = runCatching {
+        val conn = (URL("http://127.0.0.1:$apiPort$path").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 1000
+            readTimeout = 1500
+            setRequestProperty("Authorization", "Bearer $apiSecret")
+        }
+        val ok = conn.responseCode in 200..299
+        val body = if (ok) conn.inputStream.bufferedReader().use { it.readText() } else null
+        conn.disconnect()
+        body
+    }.getOrNull()
+
+    private fun callClashPut(path: String, jsonBody: String) = runCatching {
+        val conn = (URL("http://127.0.0.1:$apiPort$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"
+            doOutput = true
+            connectTimeout = 1500
+            readTimeout = 2000
+            setRequestProperty("Authorization", "Bearer $apiSecret")
+            setRequestProperty("Content-Type", "application/json")
+        }
+        conn.outputStream.use { it.write(jsonBody.toByteArray()) }
+        conn.responseCode
+        conn.disconnect()
+    }
+
+    private fun updateNotification(text: String) {
+        val mgr = getSystemService(NotificationManager::class.java)
+        mgr.notify(NOTIF_ID, buildNotification(text))
+    }
+
+    private fun buildNotification(status: String): Notification {
+        val mgr = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mgr.getNotificationChannel(CHANNEL_ID) == null) {
+            mgr.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "RoutePanel VPN", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val openIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stopIntent = PendingIntent.getService(
+            this, 1, Intent(this, RoutePanelVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setContentTitle("RoutePanel")
+            .setContentText(status)
+            .setSmallIcon(com.routepanel.android.R.drawable.ic_qs_routepanel)
+            .setContentIntent(openIntent)
+            .addAction(
+                Notification.Action.Builder(null, "Отключить", stopIntent).build()
+            )
+            .setOngoing(true)
+            .build()
+    }
+}

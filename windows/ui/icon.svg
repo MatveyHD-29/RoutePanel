@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="rp-bg" x1="12" y1="8" x2="88" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b3254"/>
+      <stop offset="100%" stop-color="#0d182b"/>
+    </linearGradient>
+    <linearGradient id="rp-arrow" x1="48" y1="54" x2="72" y2="76" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7aa2c4"/>
+      <stop offset="100%" stop-color="#537fa8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="92" height="92" rx="24" fill="url(#rp-bg)"/>
+  <!-- Minimalist geometric R -->
+  <path d="M33 72V28H52C60.5 28 66.5 33.4 66.5 41.2C66.5 48.8 60.8 54.4 52.5 54.4H49.5"
+        stroke="#f1f5f9" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Muted routing arrow -->
+  <path d="M49.5 54.5L65 69.5"
+        stroke="url(#rp-arrow)" stroke-width="9.2" stroke-linecap="round"/>
+  <path d="M71.5 57.8L71.5 72.8C71.5 73.9 70.6 74.8 69.5 74.8L54.5 74.8C52.7 74.8 51.8 72.6 53.1 71.3L68.1 56.3C69.4 55 71.5 55.9 71.5 57.8Z"
+        fill="url(#rp-arrow)"/>
+</svg>

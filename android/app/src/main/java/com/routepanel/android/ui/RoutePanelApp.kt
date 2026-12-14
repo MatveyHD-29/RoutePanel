@@ -1,0 +1,1374 @@
+package com.routepanel.android.ui
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
+import com.routepanel.android.data.*
+import com.routepanel.android.vpn.RoutePanelVpnService
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun RoutePanelApp(
+    repository: AppRepository,
+    onRequestConnect: () -> Unit,
+    onRequestDisconnect: () -> Unit,
+    onSwitchLiveProxy: (String) -> Unit,
+    onChangeLauncherIcon: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val state by repository.state.collectAsState()
+    val runtime by RoutePanelVpnService.runtime.collectAsState()
+    val pings by repository.pings.collectAsState()
+    val geoMap by repository.geo.collectAsState()
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var tab by remember { mutableIntStateOf(0) }
+    var routingSubTab by remember { mutableIntStateOf(0) }
+    var logsSubTab by remember { mutableIntStateOf(0) }
+    val p = rpPalette(state.theme == "dark")
+
+    BackHandler(enabled = tab != 0) {
+        when {
+            tab == 2 && routingSubTab != 0 -> routingSubTab = 0
+            tab == 3 && logsSubTab != 0 -> logsSubTab = 0
+            else -> tab = 0
+        }
+    }
+
+    val importFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val content = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: error("Не удалось прочитать файл")
+            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "imported"
+            repository.importFullContent(name, content)
+        }.onSuccess { msg ->
+            scope.launch { snackbar.showSnackbar(msg) }
+        }.onFailure { err ->
+            scope.launch { snackbar.showSnackbar("Ошибка импорта: ${err.message}") }
+        }
+    }
+
+    val exportFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val json = repository.exportBackupJson()
+            context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                ?: error("Не удалось записать файл")
+        }.onSuccess {
+            scope.launch { snackbar.showSnackbar("Полная резервная копия сохранена") }
+        }.onFailure { err ->
+            scope.launch { snackbar.showSnackbar("Ошибка экспорта: ${err.message}") }
+        }
+    }
+
+    val exportConfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val conf = repository.state.value.confText
+            context.contentResolver.openOutputStream(uri)?.use { it.write(conf.toByteArray()) }
+                ?: error("Не удалось записать .conf")
+        }.onSuccess {
+            scope.launch { snackbar.showSnackbar("Файл конфигурации экспортирован") }
+        }.onFailure { err ->
+            scope.launch { snackbar.showSnackbar("Ошибка экспорта .conf: ${err.message}") }
+        }
+    }
+
+    var availableUpdate by remember { mutableStateOf<Updater.UpdateInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        delay(3500)
+        runCatching { Updater.check() }.getOrNull()?.let { info ->
+            availableUpdate = info
+            if (info.available) {
+                snackbar.showSnackbar("Доступно обновление v${info.latestVersion} (Настройки → Обновить)")
+            }
+        }
+    }
+
+    LaunchedEffect(runtime.error) {
+        if (runtime.error.isNotEmpty()) snackbar.showSnackbar(runtime.error)
+    }
+
+    LaunchedEffect(state.subUpdateHours, state.subscriptions.size) {
+        if (state.subUpdateHours <= 0 || state.subscriptions.isEmpty()) return@LaunchedEffect
+        while (true) {
+            delay(10 * 60 * 1000L)
+            val intervalMs = state.subUpdateHours * 3600_000L
+            for (sub in repository.state.value.subscriptions) {
+                val last = runCatching { java.time.Instant.parse(sub.updated).toEpochMilli() }.getOrDefault(0L)
+                if (System.currentTimeMillis() - last >= intervalMs) {
+                    runCatching { repository.refreshSubscription(sub.id) }
+                }
+            }
+        }
+    }
+
+    RoutePanelTheme(darkTheme = p.isDark) {
+        Scaffold(
+            containerColor = p.page,
+            snackbarHost = { SnackbarHost(snackbar) },
+            topBar = {
+                Column(Modifier.fillMaxWidth().background(p.page).statusBarsPadding()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            RoutePanelLogo(style = state.appIcon, size = 28.dp)
+                            Text("RoutePanel", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = p.ink, letterSpacing = (-0.4).sp)
+                        }
+                        Surface(
+                            onClick = {
+                                repository.update { it.copy(theme = if (p.isDark) "light" else "dark") }
+                            },
+                            shape = CircleShape,
+                            color = p.page,
+                            border = BorderStroke(1.dp, p.line),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (p.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                    contentDescription = "Тема",
+                                    modifier = Modifier.size(17.dp),
+                                    tint = p.ink
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = p.line, thickness = 1.dp)
+                }
+            },
+            bottomBar = {
+                Column(Modifier.fillMaxWidth().background(p.cream).navigationBarsPadding()) {
+                    HorizontalDivider(color = p.line, thickness = 1.dp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceAround
+                    ) {
+                        val navItems = listOf(
+                            Triple("Главная", Icons.Outlined.Public, 0),
+                            Triple("Серверы", Icons.Outlined.Dns, 1),
+                            Triple("Правила", Icons.AutoMirrored.Outlined.AltRoute, 2),
+                            Triple("Логи", Icons.Outlined.Terminal, 3),
+                            Triple("Настройки", Icons.Outlined.Settings, 4)
+                        )
+                        navItems.forEach { (label, icon, idx) ->
+                            val active = tab == idx
+                            Surface(
+                                onClick = { tab = idx },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (active) p.page else Color.Transparent,
+                                border = if (active) BorderStroke(1.dp, p.line) else null
+                            ) {
+                                Column(
+                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(icon, label, Modifier.size(20.dp), tint = if (active) p.ink else p.muted)
+                                    Text(
+                                        label,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (active) p.ink else p.muted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
+                when (tab) {
+                    0 -> HomeScreen(
+                        p = p,
+                        state = state,
+                        runtime = runtime,
+                        geoMap = geoMap,
+                        repository = repository,
+                        onToggleConnect = {
+                            if (runtime.connected || runtime.connecting) {
+                                onRequestDisconnect()
+                            } else if (state.profiles.isEmpty() && state.mode != "direct") {
+                                scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
+                            } else {
+                                onRequestConnect()
+                            }
+                        },
+                        onSelectMode = { m -> repository.update { it.copy(mode = m) } },
+                        onOpenServers = { tab = 1 }
+                    )
+                    1 -> ServersScreen(
+                        p = p,
+                        state = state,
+                        pings = pings,
+                        repository = repository,
+                        onSelectProfile = { prof ->
+                            repository.update { it.copy(activeProfileId = prof.id) }
+                            if (runtime.connected) onSwitchLiveProxy("node-${prof.id}")
+                        },
+                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                    )
+                    2 -> RoutingScreen(
+                        p = p,
+                        state = state,
+                        subTab = routingSubTab,
+                        onSubTabChange = { routingSubTab = it },
+                        repository = repository,
+                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                    )
+                    3 -> LogsScreen(
+                        p = p,
+                        state = state,
+                        runtime = runtime,
+                        subTab = logsSubTab,
+                        onSubTabChange = { logsSubTab = it },
+                        repository = repository,
+                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                    )
+                    4 -> SettingsScreen(
+                        p = p,
+                        state = state,
+                        availableUpdate = availableUpdate,
+                        onUpdateInfo = { availableUpdate = it },
+                        repository = repository,
+                        onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
+                        onExportFull = { exportFileLauncher.launch("routepanel-backup.json") },
+                        onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
+                        onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "routepanel.conf" }) },
+                        onChangeLauncherIcon = onChangeLauncherIcon,
+                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    p: RpPalette,
+    state: AppState,
+    runtime: RuntimeState,
+    geoMap: Map<String, AppRepository.GeoInfo>,
+    repository: AppRepository,
+    onToggleConnect: () -> Unit,
+    onSelectMode: (String) -> Unit,
+    onOpenServers: () -> Unit
+) {
+    val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
+    LaunchedEffect(active?.server) {
+        active?.server?.let { repository.ensureGeo(it) }
+    }
+    val geo = active?.server?.let { geoMap[it] }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(runtime.connected) {
+        while (runtime.connected) {
+            nowMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+
+    // Ultra-clean, airy zero-scroll Home screen with mobile circular power button
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Real Natural Earth 110m 3D Globe with country highlight
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            RealWorldGlobe(
+                connected = runtime.connected,
+                dark = p.isDark,
+                countryCode = geo?.countryCode ?: "",
+                countryName = geo?.country ?: "",
+                targetLat = geo?.lat ?: 50.1,
+                targetLon = geo?.lon ?: 14.4,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Single sleek server selector pill
+        Surface(
+            onClick = onOpenServers,
+            shape = RoundedCornerShape(30.dp),
+            color = p.panel,
+            border = BorderStroke(1.dp, p.line)
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    Modifier.size(8.dp).clip(CircleShape)
+                        .background(if (runtime.connected) p.accent else p.muted.copy(alpha = 0.45f))
+                )
+                Text(
+                    active?.name ?: "Выберите сервер",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (active != null) {
+                    Text(active.shortProto, fontSize = 11.sp, color = p.muted, fontWeight = FontWeight.Medium)
+                }
+                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = p.muted)
+            }
+        }
+
+        // Tactile circular mobile power button with subtle halo ring
+        Box(contentAlignment = Alignment.Center) {
+            if (runtime.connected || runtime.connecting) {
+                Box(
+                    Modifier.size(86.dp).clip(CircleShape)
+                        .background(p.accent.copy(alpha = if (runtime.connected) 0.16f else 0.10f))
+                )
+            }
+            Surface(
+                onClick = onToggleConnect,
+                shape = CircleShape,
+                color = if (runtime.connected) p.accent else if (runtime.connecting) p.accent.copy(alpha = 0.65f) else p.controlBg,
+                border = BorderStroke(1.5.dp, if (runtime.connected) p.accent else p.lineStrong),
+                modifier = Modifier.size(70.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Outlined.PowerSettingsNew,
+                        contentDescription = "Питание",
+                        modifier = Modifier.size(30.dp),
+                        tint = if (runtime.connected || runtime.connecting) Color.White else p.controlFg
+                    )
+                }
+            }
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                when {
+                    runtime.connected -> "Подключено"
+                    runtime.connecting -> "Подключение…"
+                    else -> "Отключено"
+                },
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (runtime.connected) p.accent else p.ink
+            )
+            val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
+            Text(
+                "$sess  ·  ↓ ${String.format("%.1f", runtime.downMbps)}  ·  ↑ ${String.format("%.1f", runtime.upMbps)} Мбит/с",
+                fontSize = 11.sp,
+                color = p.muted
+            )
+        }
+
+        // Compact routing mode bar right on Home (zero scroll)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("rules" to "По правилам", "proxy" to "Всё через VPN", "direct" to "Напрямую").forEach { (key, title) ->
+                val sel = state.mode == key
+                Surface(
+                    onClick = { onSelectMode(key) },
+                    shape = RoundedCornerShape(30.dp),
+                    color = if (sel) p.controlBg else p.panel,
+                    border = BorderStroke(1.dp, if (sel) p.controlBg else p.line),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                        Text(title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (sel) p.controlFg else p.muted, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricCard(p: RpPalette, title: String, value: String, sub: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = p.card,
+        border = BorderStroke(1.dp, p.line)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, fontSize = 11.sp, color = p.muted)
+            Text(value, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = p.ink)
+            Text(sub, fontSize = 11.sp, color = p.muted)
+        }
+    }
+}
+
+@Composable
+private fun PillBtn(
+    p: RpPalette,
+    text: String,
+    primary: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(30.dp),
+        color = if (primary) p.controlBg else p.page,
+        border = BorderStroke(1.dp, if (primary) p.controlBg else p.lineStrong),
+        modifier = modifier
+    ) {
+        Box(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (primary) p.controlFg else p.ink, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ServersScreen(
+    p: RpPalette,
+    state: AppState,
+    pings: Map<String, String>,
+    repository: AppRepository,
+    onSelectProfile: (Profile) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var showAddServer by remember { mutableStateOf(false) }
+    var showAddSub by remember { mutableStateOf(false) }
+    var renameProfileTarget by remember { mutableStateOf<Profile?>(null) }
+    var renameSubTarget by remember { mutableStateOf<Subscription?>(null) }
+    var collapsedSubs by remember { mutableStateOf(setOf<String>()) }
+
+    val locals = state.profiles.filter { it.source.isEmpty() }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillBtn(p, "+ Сервер", primary = true, modifier = Modifier.weight(1f)) { showAddServer = true }
+            PillBtn(p, "+ Подписка", primary = false, modifier = Modifier.weight(1f)) { showAddSub = true }
+            Surface(
+                onClick = {
+                    if (state.profiles.isEmpty()) {
+                        onNotify("Нет серверов для проверки")
+                    } else {
+                        onNotify("Проверка пинга всех серверов (${state.profiles.size})…")
+                        scope.launch { state.profiles.forEach { launch { repository.pingProfile(it) } } }
+                    }
+                },
+                shape = CircleShape,
+                color = p.panel,
+                border = BorderStroke(1.dp, p.lineStrong),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Bolt, "Пинг всех серверов", Modifier.size(19.dp), tint = p.ink)
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+            contentPadding = PaddingValues(bottom = 16.dp)
+        ) {
+            if (locals.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("ЛОКАЛЬНЫЕ (${locals.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.muted)
+                        IconButton(onClick = { scope.launch { locals.forEach { launch { repository.pingProfile(it) } } } }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Bolt, "Пинг", Modifier.size(16.dp), tint = p.muted)
+                        }
+                    }
+                }
+                items(locals, key = { it.id }) { prof ->
+                    ServerRow(p, prof, prof.id == state.activeProfileId, false, pings[prof.id] ?: "пинг",
+                        { onSelectProfile(prof) },
+                        { scope.launch { repository.pingProfile(prof) } },
+                        { renameProfileTarget = prof },
+                        { repository.removeProfile(prof.id) })
+                }
+            }
+
+            state.subscriptions.forEach { sub ->
+                val subProfiles = state.profiles.filter { it.source == sub.id }
+                val isCollapsed = sub.id in collapsedSubs
+                item(key = "sub-${sub.id}") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = p.panel,
+                        border = BorderStroke(1.dp, p.line),
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f).clickable {
+                                    collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
+                                },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(if (isCollapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = p.ink)
+                                Spacer(Modifier.width(4.dp))
+                                Text("${sub.name} (${subProfiles.size})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = {
+                                collapsedSubs = collapsedSubs - sub.id
+                                scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
+                            }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Bolt, "Пинг", Modifier.size(16.dp), tint = p.muted)
+                            }
+                            IconButton(onClick = { renameSubTarget = sub }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(15.dp), tint = p.muted)
+                            }
+                            IconButton(onClick = {
+                                scope.launch {
+                                    runCatching { repository.refreshSubscription(sub.id) }
+                                        .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
+                                        .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                                }
+                            }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Refresh, "Обновить", Modifier.size(16.dp), tint = p.muted)
+                            }
+                            IconButton(onClick = { repository.removeSubscription(sub.id) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(16.dp), tint = RpErr)
+                            }
+                        }
+                    }
+                }
+                if (!isCollapsed) {
+                    items(subProfiles, key = { it.id }) { prof ->
+                        ServerRow(p, prof, prof.id == state.activeProfileId, true, pings[prof.id] ?: "пинг",
+                            { onSelectProfile(prof) },
+                            { scope.launch { repository.pingProfile(prof) } },
+                            { renameProfileTarget = prof },
+                            { repository.removeProfile(prof.id) })
+                    }
+                }
+            }
+
+            if (state.profiles.isEmpty() && state.subscriptions.isEmpty()) {
+                item {
+                    Text(
+                        "Добавьте серверы, подписку или нажмите «Импорт» вверху, чтобы перенести state.json с Windows.",
+                        color = p.muted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 20.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddServer) {
+        var links by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddServer = false },
+            title = { Text("Добавить серверы") },
+            text = { OutlinedTextField(value = links, onValueChange = { links = it }, label = { Text("vless://, http://, socks5://, hy2://…") }, minLines = 4, maxLines = 6) },
+            confirmButton = {
+                PillBtn(p, "Добавить", primary = true) {
+                    runCatching { repository.addProfilesFromText(links) }
+                        .onSuccess { (added, _) -> showAddServer = false; onNotify("Добавлено серверов: $added") }
+                        .onFailure { onNotify(it.message ?: "Ошибка импорта") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showAddServer = false }) { Text("Отмена") } }
+        )
+    }
+
+    if (showAddSub) {
+        var subName by remember { mutableStateOf("") }
+        var subUrl by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddSub = false },
+            title = { Text("Добавить подписку") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = subName, onValueChange = { subName = it }, label = { Text("Название (необязательно)") }, singleLine = true)
+                    OutlinedTextField(value = subUrl, onValueChange = { subUrl = it }, label = { Text("URL подписки") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                PillBtn(p, "Загрузить", primary = true) {
+                    scope.launch {
+                        runCatching { repository.addSubscription(subName, subUrl) }
+                            .onSuccess { (n, c) -> showAddSub = false; onNotify("Подписка «$n» добавлена · серверов: $c") }
+                            .onFailure { onNotify("Ошибка: ${it.message}") }
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showAddSub = false }) { Text("Отмена") } }
+        )
+    }
+
+    renameProfileTarget?.let { prof ->
+        var text by remember(prof.id) { mutableStateOf(prof.name) }
+        AlertDialog(
+            onDismissRequest = { renameProfileTarget = null },
+            title = { Text("Переименовать сервер") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Название") }, singleLine = true)
+                    if (prof.customName && prof.originalName.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Исходное: ${prof.originalName}", fontSize = 12.sp, color = p.muted, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {
+                                repository.resetProfileName(prof.id)
+                                renameProfileTarget = null
+                                onNotify("Название сброшено")
+                            }) { Text("Сбросить") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                PillBtn(p, "Сохранить", primary = true) {
+                    runCatching { repository.renameProfile(prof.id, text) }
+                        .onSuccess { renameProfileTarget = null; onNotify("Сервер переименован") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { renameProfileTarget = null }) { Text("Отмена") } }
+        )
+    }
+
+    renameSubTarget?.let { sub ->
+        var text by remember(sub.id) { mutableStateOf(sub.name) }
+        AlertDialog(
+            onDismissRequest = { renameSubTarget = null },
+            title = { Text("Переименовать подписку") },
+            text = { OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Название подписки") }, singleLine = true) },
+            confirmButton = {
+                PillBtn(p, "Сохранить", primary = true) {
+                    runCatching { repository.renameSubscription(sub.id, text) }
+                        .onSuccess { renameSubTarget = null; onNotify("Подписка переименована") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { renameSubTarget = null }) { Text("Отмена") } }
+        )
+    }
+}
+
+@Composable
+private fun ServerRow(
+    p: RpPalette,
+    profile: Profile,
+    selected: Boolean,
+    fromSub: Boolean,
+    ping: String,
+    onClick: () -> Unit,
+    onPing: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = if (fromSub) 8.dp else 0.dp),
+        color = if (selected) p.cream else p.page,
+        border = BorderStroke(1.dp, if (selected) p.accent else p.line)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(profile.name, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(shape = RoundedCornerShape(6.dp), color = p.accent.copy(alpha = 0.12f)) {
+                        Text(
+                            profile.shortProto,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.accent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text("${profile.server}:${profile.serverPort}", fontSize = 11.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Surface(onClick = onPing, shape = RoundedCornerShape(20.dp), color = p.panel) {
+                Text(
+                    ping,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (ping == "ошибка") RpErr else p.muted,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+            IconButton(onClick = onRename, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(15.dp), tint = p.muted)
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
+                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = RpErr)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutingScreen(
+    p: RpPalette,
+    state: AppState,
+    subTab: Int,
+    onSubTabChange: (Int) -> Unit,
+    repository: AppRepository,
+    onNotify: (String) -> Unit
+) {
+    val parsed = remember(state.confText) { ConfManager.parse(state.confText) }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
+    var editingGroup by remember { mutableStateOf<RuleGroup?>(null) }
+    var creatingNew by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillBtn(p, "Домены (${parsed.groups.size})", primary = subTab == 0) { onSubTabChange(0) }
+            PillBtn(p, "Приложения (${state.selectedApps.size})", primary = subTab == 1) { onSubTabChange(1) }
+            Spacer(Modifier.weight(1f))
+            if (subTab == 0) {
+                Surface(
+                    onClick = { creatingNew = true },
+                    shape = CircleShape,
+                    color = p.controlBg,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Add, "Добавить группу", Modifier.size(20.dp), tint = p.controlFg)
+                    }
+                }
+            }
+        }
+
+        if (subTab == 1) {
+            AppsRoutingSection(p = p, state = state, repository = repository, onNotify = onNotify)
+            return
+        }
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            if (parsed.groups.isEmpty()) {
+                item {
+                    Text(
+                        "Групп правил пока нет. Нажмите «+ Группа» или импортируйте конфиг с Windows.",
+                        color = p.muted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                }
+            }
+            items(parsed.groups, key = { it.name }) { g ->
+                val isOpen = g.name in expanded
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = p.page,
+                    border = BorderStroke(1.dp, p.line)
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier.weight(1f).clickable {
+                                    expanded = if (isOpen) expanded - g.name else expanded + g.name
+                                },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RuleGroupIcon(g.icon, 20.dp)
+                                Column {
+                                    Text(g.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink)
+                                    Text("${g.policy} · правил: ${g.rules.size}", fontSize = 11.sp, color = p.muted)
+                                }
+                            }
+                            IconButton(onClick = { editingGroup = g }, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp), tint = p.muted)
+                            }
+                            IconButton(onClick = {
+                                repository.update { it.copy(confText = ConfManager.deleteGroup(it.confText, g.name)) }
+                                onNotify("Группа «${g.name}» удалена")
+                            }, modifier = Modifier.size(30.dp)) {
+                                Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = RpErr)
+                            }
+                            Switch(
+                                checked = g.enabled,
+                                onCheckedChange = { checked ->
+                                    repository.update { it.copy(confText = ConfManager.toggleGroup(it.confText, g.name, checked)) }
+                                }
+                            )
+                        }
+                        if (isOpen) {
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = p.line)
+                            if (g.rules.isEmpty()) {
+                                Text("В группе пока нет правил", fontSize = 12.sp, color = p.muted)
+                            } else {
+                                g.rules.forEach { r ->
+                                    Text("${r.kind}, ${r.value}", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = p.card,
+                    border = BorderStroke(1.dp, p.line)
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RuleGroupIcon("globe", 18.dp)
+                            Text("Весь остальной трафик", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink)
+                        }
+                        Surface(shape = RoundedCornerShape(30.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+                            Text(
+                                if (parsed.finalPolicy == "PROXY") "VPN · PROXY" else parsed.finalPolicy,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.ink,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val dialogTarget = if (creatingNew) RuleGroup("", "DIRECT", true, "globe", emptyList()) else editingGroup
+    if (dialogTarget != null) {
+        var gName by remember(dialogTarget) { mutableStateOf(dialogTarget.name) }
+        var gPolicy by remember(dialogTarget) { mutableStateOf(dialogTarget.policy) }
+        var gIcon by remember(dialogTarget) { mutableStateOf(dialogTarget.icon) }
+        var gRules by remember(dialogTarget) {
+            mutableStateOf(dialogTarget.rules.joinToString("\n") { "${it.kind},${it.value}" })
+        }
+        val policies = listOf("DIRECT", "PROXY", "REJECT") + state.profiles.map { it.name }
+        val icons = listOf("globe", "google", "gemini", "bank", "video", "work", "game", "chat", "shield")
+
+        AlertDialog(
+            onDismissRequest = { creatingNew = false; editingGroup = null },
+            title = { Text(if (creatingNew) "Новая группа правил" else "Изменить группу") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = gName, onValueChange = { gName = it }, label = { Text("Название") }, singleLine = true)
+                    Text("Маршрут", fontSize = 12.sp, color = p.muted)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        policies.forEach { pol ->
+                            FilterChip(selected = gPolicy == pol, onClick = { gPolicy = pol }, label = { Text(pol, fontSize = 11.sp) })
+                        }
+                    }
+                    Text("Иконка", fontSize = 12.sp, color = p.muted)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        icons.forEach { ic ->
+                            Surface(
+                                onClick = { gIcon = ic },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (gIcon == ic) p.accent.copy(alpha = 0.16f) else p.page,
+                                border = BorderStroke(1.dp, if (gIcon == ic) p.accent else p.line)
+                            ) {
+                                Box(Modifier.padding(8.dp)) { RuleGroupIcon(ic, 20.dp) }
+                            }
+                        }
+                    }
+                    OutlinedTextField(value = gRules, onValueChange = { gRules = it }, label = { Text("Домены (по одному на строку)") }, minLines = 4, maxLines = 6)
+                }
+            },
+            confirmButton = {
+                PillBtn(p, "Сохранить", primary = true) {
+                    val cleanName = gName.trim()
+                    if (cleanName.isEmpty()) return@PillBtn
+                    val entries = gRules.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { line ->
+                        val parts = line.split(",").map { it.trim() }
+                        if (parts.size == 1) RuleEntry("DOMAIN-SUFFIX", parts[0], gPolicy)
+                        else RuleEntry(parts[0].uppercase(), parts[1], gPolicy, parts.drop(2).joinToString(","))
+                    }
+                    val updated = RuleGroup(cleanName, gPolicy, dialogTarget.enabled, gIcon, entries)
+                    repository.update { it.copy(confText = ConfManager.saveGroup(it.confText, dialogTarget.name, updated)) }
+                    creatingNew = false
+                    editingGroup = null
+                    onNotify("Группа «$cleanName» сохранена")
+                }
+            },
+            dismissButton = { TextButton(onClick = { creatingNew = false; editingGroup = null }) { Text("Отмена") } }
+        )
+    }
+}
+
+private data class InstalledAppItem(val label: String, val pkg: String, val icon: ImageBitmap?)
+
+@Composable
+private fun AppsRoutingSection(
+    p: RpPalette,
+    state: AppState,
+    repository: AppRepository,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var search by remember { mutableStateOf("") }
+    var installed by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
+
+    LaunchedEffect(Unit) {
+        installed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val pm = context.packageManager
+            val mainIntent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            val seen = mutableSetOf<String>()
+            pm.queryIntentActivities(mainIntent, 0)
+                .mapNotNull { ri ->
+                    val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                    if (pkg == context.packageName || !seen.add(pkg)) return@mapNotNull null
+                    val label = ri.loadLabel(pm)?.toString()?.ifBlank { pkg } ?: pkg
+                    val bmp = runCatching { ri.loadIcon(pm).toBitmap(72, 72).asImageBitmap() }.getOrNull()
+                    InstalledAppItem(label, pkg, bmp)
+                }
+                .sortedBy { it.label.lowercase() }
+        }
+    }
+
+    val filtered = remember(installed, search, state.selectedApps) {
+        val q = search.trim().lowercase()
+        val selectedSet = state.selectedApps.toSet()
+        installed
+            .filter { q.isEmpty() || it.label.lowercase().contains(q) || it.pkg.lowercase().contains(q) }
+            .sortedWith(compareByDescending<InstalledAppItem> { it.pkg in selectedSet }.thenBy { it.label.lowercase() })
+    }
+
+    val effectiveMode = if (state.appFilterMode == "only") "only" else "bypass"
+    val modeHint = if (effectiveMode == "only") {
+        "Только включённые ниже приложения идут через VPN, остальные — напрямую."
+    } else {
+        "Включённые ниже приложения идут напрямую (мимо VPN, например банки). Остальные — через VPN."
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("bypass" to "Мимо VPN (DIRECT)", "only" to "Только выбранные (VPN)").forEach { (key, label) ->
+                val sel = effectiveMode == key
+                Surface(
+                    onClick = {
+                        repository.update { it.copy(appFilterMode = key) }
+                        onNotify("Режим приложений: $label (переподключите VPN)")
+                    },
+                    shape = RoundedCornerShape(30.dp),
+                    color = if (sel) p.controlBg else p.panel,
+                    border = BorderStroke(1.dp, if (sel) p.controlBg else p.line),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Text(label, fontSize = 11.sp, color = if (sel) p.controlFg else p.ink, maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        Text(modeHint, fontSize = 12.sp, color = p.muted)
+
+        OutlinedTextField(
+            value = search,
+            onValueChange = { search = it },
+            placeholder = { Text("Поиск приложения…", fontSize = 13.sp) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            items(filtered, key = { it.pkg }) { app ->
+                val checked = app.pkg in state.selectedApps
+                val toggle = {
+                    repository.update { s ->
+                        val next = if (checked) s.selectedApps - app.pkg else s.selectedApps + app.pkg
+                        val nextMode = if (s.appFilterMode == "all" && !checked) "bypass" else s.appFilterMode
+                        s.copy(selectedApps = next, appFilterMode = nextMode)
+                    }
+                }
+                Surface(
+                    onClick = toggle,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (checked) p.cream else p.page,
+                    border = BorderStroke(1.dp, if (checked) p.accent else p.line)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (app.icon != null) {
+                            Image(
+                                bitmap = app.icon,
+                                contentDescription = app.label,
+                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
+                            )
+                        } else {
+                            Box(
+                                Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(p.panel),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.Apps, null, Modifier.size(18.dp), tint = p.muted)
+                            }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(app.label, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (checked) (if (state.appFilterMode == "only") "Через VPN" else "Напрямую · DIRECT") else app.pkg,
+                                fontSize = 11.sp,
+                                color = if (checked) p.accent else p.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(checked = checked, onCheckedChange = { toggle() })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogsScreen(
+    p: RpPalette,
+    state: AppState,
+    runtime: RuntimeState,
+    subTab: Int,
+    onSubTabChange: (Int) -> Unit,
+    repository: AppRepository,
+    onNotify: (String) -> Unit
+) {
+    var paused by remember { mutableStateOf(false) }
+    var frozen by remember { mutableStateOf<List<RecordedDomainGroup>>(emptyList()) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
+    var showAddToGroup by remember { mutableStateOf(false) }
+    val domains = if (paused) frozen else runtime.recordedDomains
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillBtn(p, "Домены (${domains.size})", primary = subTab == 0) { onSubTabChange(0) }
+            PillBtn(p, "Журнал", primary = subTab == 1) { onSubTabChange(1) }
+            Spacer(Modifier.weight(1f))
+            if (subTab == 0) {
+                IconButton(onClick = {
+                    if (!paused) frozen = runtime.recordedDomains
+                    paused = !paused
+                }) {
+                    Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, "Пауза", tint = p.ink)
+                }
+            }
+        }
+
+        if (subTab == 0 && selected.isNotEmpty()) {
+            PillBtn(p, "Добавить выбранные (${selected.size}) в группу", primary = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                showAddToGroup = true
+            }
+        }
+
+        if (subTab == 0) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (domains.isEmpty()) {
+                    item { Text("Подключите VPN и откройте сайт — домены появятся здесь.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp)) }
+                }
+                items(domains, key = { it.baseDomain }) { g ->
+                    val checked = g.baseDomain in selected
+                    Surface(
+                        onClick = {
+                            if (!paused) { frozen = runtime.recordedDomains; paused = true }
+                            selected = if (checked) selected - g.baseDomain else selected + g.baseDomain
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.page,
+                        border = BorderStroke(1.dp, if (checked) p.accent else p.line)
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = checked, onCheckedChange = {
+                                if (!paused) { frozen = runtime.recordedDomains; paused = true }
+                                selected = if (checked) selected - g.baseDomain else selected + g.baseDomain
+                            })
+                            Column(Modifier.weight(1f)) {
+                                Text(g.baseDomain, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.ink)
+                                Text("${g.lastRoute} · запросов: ${g.hits}", fontSize = 11.sp, color = p.muted)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+                items(runtime.logs.reversed()) { line ->
+                    Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
+                }
+            }
+        }
+    }
+
+    if (showAddToGroup) {
+        val existingGroups = remember(state.confText) { ConfManager.parse(state.confText).groups }
+        var targetName by remember { mutableStateOf(existingGroups.firstOrNull()?.name ?: "Банки") }
+        var targetPolicy by remember { mutableStateOf("DIRECT") }
+        AlertDialog(
+            onDismissRequest = { showAddToGroup = false },
+            title = { Text("Добавить домены (${selected.size})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = targetName, onValueChange = { targetName = it }, label = { Text("Название группы") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("DIRECT", "PROXY", "REJECT").forEach { pol ->
+                            FilterChip(selected = targetPolicy == pol, onClick = { targetPolicy = pol }, label = { Text(pol) })
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                PillBtn(p, "Добавить", primary = true) {
+                    val entries = selected.map { RuleEntry("DOMAIN-SUFFIX", it, targetPolicy) }
+                    val icon = ConfManager.autoIconForName(targetName)
+                    repository.update { it.copy(confText = ConfManager.addRulesToGroup(it.confText, targetName.trim(), targetPolicy, icon, entries)) }
+                    selected = emptySet()
+                    showAddToGroup = false
+                    onNotify("Домены добавлены в «$targetName»")
+                }
+            },
+            dismissButton = { TextButton(onClick = { showAddToGroup = false }) { Text("Отмена") } }
+        )
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    p: RpPalette,
+    state: AppState,
+    availableUpdate: Updater.UpdateInfo?,
+    onUpdateInfo: (Updater.UpdateInfo) -> Unit,
+    repository: AppRepository,
+    onImportFull: () -> Unit,
+    onExportFull: () -> Unit,
+    onImportConf: () -> Unit,
+    onExportConf: () -> Unit,
+    onChangeLauncherIcon: (String) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showRawConf by remember { mutableStateOf(false) }
+    var updating by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(vertical = 12.dp)
+    ) {
+        // Updates card
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Обновления", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                        Text(
+                            when {
+                                updating -> "Скачивание обновления…"
+                                availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
+                                else -> "Текущая версия v${Updater.CURRENT_VERSION}"
+                            },
+                            fontSize = 12.sp,
+                            color = if (availableUpdate?.available == true) p.accent else p.muted
+                        )
+                    }
+                    PillBtn(
+                        p = p,
+                        text = if (availableUpdate?.available == true) "Обновить" else "Проверить",
+                        primary = availableUpdate?.available == true
+                    ) {
+                        if (updating) return@PillBtn
+                        scope.launch {
+                            updating = true
+                            try {
+                                val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
+                                onUpdateInfo(info)
+                                if (info.available && info.downloadUrl.isNotEmpty()) {
+                                    onNotify("Скачивание v${info.latestVersion}…")
+                                    Updater.downloadAndInstall(context, info.downloadUrl)
+                                } else {
+                                    onNotify("Установлена последняя версия v${info.currentVersion}")
+                                }
+                            } catch (e: Exception) {
+                                onNotify("Ошибка: ${e.message}")
+                            } finally {
+                                updating = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Clean Full Import / Export card (no verbose description)
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.cream, border = BorderStroke(1.dp, p.line)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Резервная копия", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillBtn(p, "Полный импорт", primary = true, modifier = Modifier.weight(1f), onClick = onImportFull)
+                        PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Внешний вид", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Тёмная тема", color = p.ink)
+                        Switch(
+                            checked = p.isDark,
+                            onCheckedChange = { dark -> repository.update { it.copy(theme = if (dark) "dark" else "light") } }
+                        )
+                    }
+                    Text("Иконка приложения", fontSize = 12.sp, color = p.muted)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("dark" to "Тёмная", "light" to "Светлая", "blue" to "Синяя", "metal" to "Металл").forEach { (key, label) ->
+                            val sel = state.appIcon == key
+                            Surface(
+                                onClick = {
+                                    repository.update { it.copy(appIcon = key) }
+                                    onChangeLauncherIcon(key)
+                                    onNotify("Иконка изменена: $label")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (sel) p.accent.copy(alpha = 0.14f) else p.panel,
+                                border = BorderStroke(1.5.dp, if (sel) p.accent else p.line)
+                            ) {
+                                Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    RoutePanelLogo(style = key, size = 24.dp)
+                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Автообновление подписок", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "Выкл", 1 to "1 ч", 3 to "3 ч", 6 to "6 ч", 12 to "12 ч", 24 to "24 ч").forEach { (h, label) ->
+                            val sel = state.subUpdateHours == h
+                            Surface(
+                                onClick = {
+                                    repository.update { it.copy(subUpdateHours = h) }
+                                    onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
+                                },
+                                shape = RoundedCornerShape(30.dp),
+                                color = if (sel) p.controlBg else p.panel,
+                                border = BorderStroke(1.dp, if (sel) p.controlBg else p.line)
+                            ) {
+                                Text(label, fontSize = 12.sp, color = if (sel) p.controlFg else p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Конфигурация (${state.confName})", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillBtn(p, "Импорт .conf", primary = true, modifier = Modifier.weight(1f), onClick = onImportConf)
+                        PillBtn(p, "Экспорт .conf", primary = false, modifier = Modifier.weight(1f), onClick = onExportConf)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillBtn(p, "Редактировать", primary = false, modifier = Modifier.weight(1f)) { showRawConf = true }
+                        PillBtn(p, "Очистить", primary = false, modifier = Modifier.weight(1f)) {
+                            repository.update { it.copy(confText = ConfManager.DEFAULT_CONF) }
+                            onNotify("Правила очищены")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRawConf) {
+        var text by remember(state.confText) { mutableStateOf(state.confText) }
+        AlertDialog(
+            onDismissRequest = { showRawConf = false },
+            title = { Text(state.confName) },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    minLines = 10,
+                    maxLines = 14,
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                )
+            },
+            confirmButton = {
+                PillBtn(p, "Сохранить", primary = true) {
+                    repository.update { it.copy(confText = text) }
+                    showRawConf = false
+                    onNotify("Конфигурация сохранена")
+                }
+            },
+            dismissButton = { TextButton(onClick = { showRawConf = false }) { Text("Отмена") } }
+        )
+    }
+}
+
+private fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return "%02d:%02d:%02d".format(h, m, s)
+}
+
+private fun formatBytes(b: Long): String {
+    return when {
+        b >= 1024L * 1024 * 1024 -> String.format("%.2f ГБ", b / (1024.0 * 1024 * 1024))
+        b >= 1024L * 1024 -> String.format("%.1f МБ", b / (1024.0 * 1024))
+        b >= 1024L -> String.format("%.0f КБ", b / 1024.0)
+        else -> "$b Б"
+    }
+}

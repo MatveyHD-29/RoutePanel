@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ru" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>RoutePanel</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="icon" type="image/png" sizes="256x256" href="/icon-256.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/world-110m.js"></script>
+  <script defer src="/globe.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- LEFT SIDEBAR -->
+    <aside class="sidebar-left" aria-label="Статус подключения и навигация">
+      <div class="brand">
+        <img class="brand-logo" src="/icon.svg" alt="" width="28" height="28">
+        <span class="brand-name">RoutePanel</span>
+        <button type="button" class="theme-toggle" id="theme-toggle" title="Переключить тему" aria-label="Переключить тему"></button>
+        <button type="button" class="drawer-toggle" id="open-servers-drawer">Серверы</button>
+      </div>
+
+      <section class="status-card" aria-label="Статус подключения">
+        <button type="button" class="power-toggle disconnected" id="power-toggle" aria-pressed="false">
+          <span class="power-label-wrap">
+            <span class="power-dot" aria-hidden="true"></span>
+            <span class="power-text" id="power-text">ОТКЛЮЧЕНО</span>
+          </span>
+          <span class="power-knob" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+              <line x1="12" y1="2" x2="12" y2="12"/>
+            </svg>
+          </span>
+        </button>
+
+        <div class="session-meta">
+          <div class="meta-item">
+            <span class="meta-label">Сессия</span>
+            <span class="meta-value" id="session-timer">00:00:00</span>
+          </div>
+          <div class="meta-item">
+            <span class="meta-label">Адрес</span>
+            <span class="meta-value" id="active-ip">—</span>
+          </div>
+          <div class="meta-item full">
+            <span class="meta-label">Протокол</span>
+            <span class="proto-pill" id="active-proto">—</span>
+          </div>
+          <div class="meta-item full">
+            <span class="meta-label">Режим</span>
+            <span class="meta-value" id="side-status">Отключено</span>
+          </div>
+        </div>
+      </section>
+
+      <nav class="nav-list" aria-label="Разделы">
+        <button type="button" class="nav-item" data-page="home" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M3.6 9h16.8"/>
+            <path d="M3.6 15h16.8"/>
+            <path d="M12 3a13 13 0 0 1 0 18"/>
+            <path d="M12 3a13 13 0 0 0 0 18"/>
+          </svg>
+          Главная
+        </button>
+        <button type="button" class="nav-item" data-page="routing">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="6" cy="12" r="3"/>
+            <circle cx="18" cy="6" r="3"/>
+            <circle cx="18" cy="18" r="3"/>
+            <line x1="8.7" y1="10.7" x2="15.3" y2="7.3"/>
+            <line x1="8.7" y1="13.3" x2="15.3" y2="16.7"/>
+          </svg>
+          Маршрутизация
+        </button>
+        <button type="button" class="nav-item" data-page="traffic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+          </svg>
+          Логи и домены
+        </button>
+        <button type="button" class="nav-item" data-page="config">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="6" rx="2"/>
+            <rect x="3" y="14" width="18" height="6" rx="2"/>
+            <circle cx="7" cy="7" r="1" fill="currentColor"/>
+            <circle cx="7" cy="17" r="1" fill="currentColor"/>
+          </svg>
+          Конфигурации
+        </button>
+        <button type="button" class="nav-item" data-page="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          Настройки
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="privacy-pill">Локально</span>
+        <span>sing-box</span>
+      </div>
+    </aside>
+
+    <!-- CENTER WORKSPACE -->
+    <main class="main-center">
+      <header class="page-header">
+        <h1 id="page-title" class="main-title">Главная</h1>
+        <div id="toolbar" class="actions"></div>
+      </header>
+      <div id="notice" role="status" hidden></div>
+      <div id="content" aria-live="off"></div>
+    </main>
+
+    <!-- RIGHT SIDEBAR: Server List -->
+    <aside class="sidebar-right" aria-label="Серверы">
+      <div class="servers-top-row">
+        <span class="servers-heading">Серверы</span>
+        <div class="actions">
+          <button type="button" class="icon" id="right-ping-all" title="Пинговать все серверы" aria-label="Пинговать все серверы">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
+          </button>
+          <button type="button" class="gsc-add" id="right-add-server">+ Сервер</button>
+          <button type="button" class="icon drawer-close" id="close-servers-drawer" aria-label="Закрыть">×</button>
+        </div>
+      </div>
+
+      <div class="servers-header">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input type="text" class="search-input" id="server-search" placeholder="Поиск сервера..." aria-label="Поиск сервера">
+        </div>
+
+        <div class="filter-tabs" id="server-filters" role="tablist" aria-label="Фильтр протоколов">
+          <button type="button" class="filter-tab active" data-filter="all">Все</button>
+          <button type="button" class="filter-tab" data-filter="socks">SOCKS5</button>
+          <button type="button" class="filter-tab" data-filter="http">HTTP</button>
+          <button type="button" class="filter-tab" data-filter="vless">VLESS</button>
+          <button type="button" class="filter-tab" data-filter="other">Прочие</button>
+        </div>
+      </div>
+
+      <div class="server-list" id="server-list" role="listbox" aria-label="Список серверов"></div>
+    </aside>
+  </div>
+  <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+
+  <dialog id="modal" aria-labelledby="modal-title">
+    <form method="dialog" id="modal-form">
+      <header>
+        <h2 id="modal-title"></h2>
+        <button type="button" class="icon" id="close-modal" aria-label="Закрыть">×</button>
+      </header>
+      <div id="modal-fields"></div>
+      <p class="form-error" id="modal-error" role="alert"></p>
+      <footer>
+        <button type="button" id="cancel-modal">Отмена</button>
+        <button type="submit" class="primary" id="modal-submit">Сохранить</button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>
