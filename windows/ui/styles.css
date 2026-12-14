@@ -296,22 +296,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-weight: 600; letter-spacing: -0.6px; color: var(--ink-primary);
 }
 
-/* Floating toast notice — never shifts layout or buttons */
+/* Floating toast notice — top center, high visibility, never shifts layout */
 #notice {
   position: fixed;
-  bottom: 20px;
+  top: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 9000;
   max-width: min(560px, 90vw);
-  padding: 10px 18px;
+  padding: 11px 20px;
   border-radius: var(--radius-pill);
-  border: 1px solid rgba(36, 123, 212, 0.35);
+  border: 1px solid rgba(59, 130, 246, 0.55);
   background: var(--ground-page);
   color: var(--ink-primary);
   font-size: 13px;
-  font-weight: 500;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  font-weight: 600;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
 }
 #notice.error {
   border-color: rgba(220, 38, 38, 0.45);
@@ -339,7 +339,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 button.primary {
   background: var(--control-black); border-color: var(--control-black); color: var(--ground-page);
 }
-button.primary:hover:not(:disabled) { opacity: 0.88; }
+button.primary:hover:not(:disabled) {
+  background: var(--control-black);
+  border-color: var(--control-black);
+  color: var(--ground-page);
+  opacity: 0.86;
+}
 :root[data-theme="dark"] .power-toggle { color: #0f1115; }
 :root[data-theme="dark"] .power-toggle:hover { background: #e5e7eb; }
 :root[data-theme="dark"] .power-toggle.disconnected { background: var(--surface-panel); color: var(--ink-primary); border-color: var(--line-rule); }

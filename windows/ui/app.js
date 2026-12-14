@@ -1162,9 +1162,9 @@ function home() {
     element("div", running ? formatSpeed(upBps) : "0 Кбит/с", "metric-value"),
     element("div", running ? `${bytes(upTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
 
-  const activePing = selected ? pingCache.get(selected.id) : null;
+  const activePing = selected ? delays.get(selected.id) : null;
   const pingValEl = element("div",
-    activePing ? (activePing.ok ? `${activePing.ms} мс` : "Ошибка") : "—",
+    activePing ? (activePing === "ошибка" ? "Ошибка" : activePing) : "—",
     "metric-value");
   pingValEl.id = "home-ping-val";
   const pingSubEl = element("div", selected ? "Нажмите для замера" : "Сервер не выбран", "metric-sub");
@@ -1176,9 +1176,9 @@ function home() {
     pingCard.title = "Измерить пинг активного сервера";
     pingCard.addEventListener("click", async () => {
       pingValEl.textContent = "…";
-      await pingProfile(selected);
-      const fresh = pingCache.get(selected.id);
-      if (fresh) pingValEl.textContent = fresh.ok ? `${fresh.ms} мс` : "Ошибка";
+      await pingProfile(selected, pingValEl);
+      const fresh = delays.get(selected.id);
+      if (fresh) pingValEl.textContent = fresh === "ошибка" ? "Ошибка" : fresh;
     });
   }
   const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, pingCard);
