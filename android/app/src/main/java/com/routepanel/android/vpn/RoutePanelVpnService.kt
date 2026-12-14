@@ -68,6 +68,11 @@ class RoutePanelVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     private var coreProcess: Process? = null
     private var pollJob: Job? = null
+    private var trafficJob: Job? = null
+    @Volatile private var liveDownMbps = 0.0
+    @Volatile private var liveUpMbps = 0.0
+    @Volatile private var totalDownBytes = 0L
+    @Volatile private var totalUpBytes = 0L
     @Volatile private var tproxyStarted = false
     private val stopLock = Any()
     private var apiPort = 0
@@ -241,6 +246,7 @@ class RoutePanelVpnService : VpnService() {
             val started = System.currentTimeMillis()
             _runtime.value = RuntimeState(connected = true, connecting = false, startedAtMs = started)
             notifyExternalUi()
+            startTrafficStream(started)
             startTelemetryPoll(started)
         } catch (e: Exception) {
             stopVpnInternal()
@@ -253,15 +259,63 @@ class RoutePanelVpnService : VpnService() {
         }
     }
 
+    private fun startTrafficStream(startedAtMs: Long) {
+        trafficJob?.cancel()
+        liveDownMbps = 0.0
+        liveUpMbps = 0.0
+        totalDownBytes = 0L
+        totalUpBytes = 0L
+        trafficJob = scope.launch {
+            while (isActive && coreProcess?.isAlive == true) {
+                var conn: HttpURLConnection? = null
+                try {
+                    conn = (URL("http://127.0.0.1:$apiPort/traffic").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 2000
+                        readTimeout = 0
+                        setRequestProperty("Authorization", "Bearer $apiSecret")
+                    }
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.bufferedReader().use { reader ->
+                            while (isActive) {
+                                val line = reader.readLine() ?: break
+                                if (line.isBlank()) continue
+                                runCatching {
+                                    val obj = JSONObject(line)
+                                    val downBps = obj.optLong("down", 0L).coerceAtLeast(0L)
+                                    val upBps = obj.optLong("up", 0L).coerceAtLeast(0L)
+                                    totalDownBytes += downBps
+                                    totalUpBytes += upBps
+                                    liveDownMbps = (downBps * 8.0) / 1_000_000.0
+                                    liveUpMbps = (upBps * 8.0) / 1_000_000.0
+                                    val cur = _runtime.value
+                                    if (cur.connected) {
+                                        _runtime.value = cur.copy(
+                                            startedAtMs = startedAtMs,
+                                            downBytes = maxOf(cur.downBytes, totalDownBytes),
+                                            upBytes = maxOf(cur.upBytes, totalUpBytes),
+                                            downMbps = liveDownMbps,
+                                            upMbps = liveUpMbps
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                } finally {
+                    runCatching { conn?.disconnect() }
+                }
+                delay(1200)
+            }
+        }
+    }
+
     private fun startTelemetryPoll(startedAtMs: Long) {
         pollJob?.cancel()
         pollJob = scope.launch {
-            var lastDown = 0L
-            var lastUp = 0L
-            var lastAt = System.currentTimeMillis()
             var ticks = 0
             while (isActive) {
-                delay(1800)
+                delay(2000)
                 ticks++
                 if (coreProcess?.isAlive != true) {
                     _runtime.value = _runtime.value.copy(connected = false, connecting = false)
@@ -269,14 +323,13 @@ class RoutePanelVpnService : VpnService() {
                     break
                 }
                 val raw = callClashGet("/connections")
-                val now = System.currentTimeMillis()
-                var down = lastDown
-                var up = lastUp
+                var down = totalDownBytes
+                var up = totalUpBytes
                 if (raw != null) {
                     runCatching {
                         val obj = JSONObject(raw)
-                        down = obj.optLong("downloadTotal", down)
-                        up = obj.optLong("uploadTotal", up)
+                        down = maxOf(down, obj.optLong("downloadTotal", down))
+                        up = maxOf(up, obj.optLong("uploadTotal", up))
                         val conns = obj.optJSONArray("connections")
                         if (conns != null) {
                             for (i in 0 until conns.length()) {
@@ -295,13 +348,6 @@ class RoutePanelVpnService : VpnService() {
                         }
                     }
                 }
-                val dt = ((now - lastAt).coerceAtLeast(100)) / 1000.0
-                val downMbps = if (down >= lastDown) ((down - lastDown) * 8.0) / dt / 1_000_000.0 else 0.0
-                val upMbps = if (up >= lastUp) ((up - lastUp) * 8.0) / dt / 1_000_000.0 else 0.0
-                lastDown = down
-                lastUp = up
-                lastAt = now
-
                 val logsCopy = synchronized(logLines) { logLines.toList() }
                 val grouped = buildRecordedGroups()
                 _runtime.value = RuntimeState(
@@ -310,8 +356,8 @@ class RoutePanelVpnService : VpnService() {
                     startedAtMs = startedAtMs,
                     downBytes = down,
                     upBytes = up,
-                    downMbps = downMbps,
-                    upMbps = upMbps,
+                    downMbps = liveDownMbps,
+                    upMbps = liveUpMbps,
                     logs = logsCopy,
                     recordedDomains = grouped
                 )
@@ -346,8 +392,14 @@ class RoutePanelVpnService : VpnService() {
 
     private fun stopVpnInternal() {
         synchronized(stopLock) {
+            trafficJob?.cancel()
+            trafficJob = null
             pollJob?.cancel()
             pollJob = null
+            liveDownMbps = 0.0
+            liveUpMbps = 0.0
+            totalDownBytes = 0L
+            totalUpBytes = 0L
             if (tproxyStarted) {
                 tproxyStarted = false
                 runCatching { TProxyService.TProxyStopService() }

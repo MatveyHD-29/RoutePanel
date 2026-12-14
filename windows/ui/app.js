@@ -1100,6 +1100,14 @@ function renderRightSidebar() {
   listEl.replaceChildren(...nodes);
 }
 
+function formatSpeed(bps) {
+  const n = Number(bps || 0);
+  if (!Number.isFinite(n) || n <= 0) return "0 Кбит/с";
+  const kbps = (n * 8) / 1000;
+  if (kbps < 1000) return `${Math.round(kbps)} Кбит/с`;
+  return `${(kbps / 1000).toFixed(1)} Мбит/с`;
+}
+
 function home() {
   const s = model.settings;
   const profiles = s.profiles || [];
@@ -1112,7 +1120,7 @@ function home() {
   const flag = window.RouteGlobe ? window.RouteGlobe.countryFlag(activeGeo?.countryCode) : "🌐";
   const locText = activeGeo ? [activeGeo.city, activeGeo.country].filter(Boolean).join(", ") : (selected?.outbound?.server || "");
 
-  // 1. Dotted Globe Hero Panel
+  // 1. Dotted Globe Hero Panel (clean HUD, no duplicate connect button)
   const globePanel = element("section", undefined, "globe-panel");
   const canvas = element("canvas", undefined, "globe-canvas");
   const badge = children(element("div", undefined, "globe-badge" + (running ? "" : " disconnected")),
@@ -1127,9 +1135,7 @@ function home() {
     element("strong", selected?.name || "Сервер не выбран"),
     element("span", selected ? `${locText} · ${proto}` : "Добавьте сервер справа", "small"));
   nodePill.id = "home-node-pill";
-  const quickBtn = button(running ? "Отключить" : "Подключить", toggleConnection, running ? "globe-quick-btn" : "globe-quick-btn primary");
-  quickBtn.disabled = broken && !running;
-  const hudBottom = children(element("div", undefined, "globe-hud-bottom"), nodePill, quickBtn);
+  const hudBottom = children(element("div", undefined, "globe-hud-bottom"), nodePill);
   globePanel.append(canvas, hudTop, hudBottom);
   if (window.RouteGlobe) {
     requestAnimationFrame(() => window.RouteGlobe.mount(canvas, globePanel, {
@@ -1142,39 +1148,55 @@ function home() {
     }));
   }
 
-  // 2. Live Telemetry Grid
-  const session = current.connections || {};
-  const enabledGroups = (model.ruleGroups || []).filter(g => g.enabled).length;
-  const totalGroups = (model.ruleGroups || []).length;
+  // 2. Live Telemetry Grid (Download, Upload, Active Server Ping)
+  const downBps = running ? Number(current.downBps || 0) : 0;
+  const upBps = running ? Number(current.upBps || 0) : 0;
+  const downTotal = Number(current.downTotal ?? current.connections?.downloadTotal ?? 0);
+  const upTotal = Number(current.upTotal ?? current.connections?.uploadTotal ?? 0);
   const downCard = children(element("div", undefined, "metric-card"),
     element("div", "Загрузка", "metric-head"),
-    element("div", running ? `${lastTraffic.downMbps.toFixed(1)} Мбит/с` : "0 Мбит/с", "metric-value"),
-    element("div", running ? `${bytes(session.downloadTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
+    element("div", running ? formatSpeed(downBps) : "0 Кбит/с", "metric-value"),
+    element("div", running ? `${bytes(downTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
   const upCard = children(element("div", undefined, "metric-card"),
     element("div", "Отдача", "metric-head"),
-    element("div", running ? `${lastTraffic.upMbps.toFixed(1)} Мбит/с` : "0 Мбит/с", "metric-value"),
-    element("div", running ? `${bytes(session.uploadTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
-  const routeCard = children(element("div", undefined, "metric-card"),
-    element("div", "Маршрутизация", "metric-head"),
-    element("div", totalGroups ? `${enabledGroups} из ${totalGroups} групп` : modeLabels[s.mode] || "—", "metric-value"),
-    element("div", s.mode === "rules" ? (s.activeDoc || "Файл не выбран") : modeLabels[s.mode], "metric-sub"));
-  const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, routeCard);
+    element("div", running ? formatSpeed(upBps) : "0 Кбит/с", "metric-value"),
+    element("div", running ? `${bytes(upTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
+
+  const activePing = selected ? pingCache.get(selected.id) : null;
+  const pingValEl = element("div",
+    activePing ? (activePing.ok ? `${activePing.ms} мс` : "Ошибка") : "—",
+    "metric-value");
+  pingValEl.id = "home-ping-val";
+  const pingSubEl = element("div", selected ? "Нажмите для замера" : "Сервер не выбран", "metric-sub");
+  const pingCard = children(element("div", undefined, "metric-card metric-card-btn"),
+    element("div", "Задержка", "metric-head"),
+    pingValEl,
+    pingSubEl);
+  if (selected) {
+    pingCard.title = "Измерить пинг активного сервера";
+    pingCard.addEventListener("click", async () => {
+      pingValEl.textContent = "…";
+      await pingProfile(selected);
+      const fresh = pingCache.get(selected.id);
+      if (fresh) pingValEl.textContent = fresh.ok ? `${fresh.ms} мс` : "Ошибка";
+    });
+  }
+  const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, pingCard);
   telemetry.id = "home-telemetry";
 
-  // 3. Compact Mode & Quick Actions Bar (zero scroll on Home!)
+  // 3. Compact Mode Bar (zero scroll, no duplicate nav buttons)
   const mode = select(modeLabels, s.mode, value => run({action: "mode", value}));
   const configs = Object.fromEntries((s.documents || []).map(doc => [doc.name, doc.name]));
   const file = select(configs, s.activeDoc, value => run({action: "active-document", name: value}, "Файл правил выбран"));
   const capture = select(captureLabels, s.capture, value => run({action: "listen", value}));
   for (const field of [mode, file, capture]) field.disabled = running || !field.options.length;
-  const goLogs = button("Запись доменов", () => { trafficTab = "recorded"; goTo("traffic"); });
   const probe = button("Проверить сайт", probeDialog);
   probe.disabled = !running;
   const modeBar = children(element("section", undefined, "home-mode-bar"),
     mode,
     ...(s.mode === "rules" && Object.keys(configs).length ? [file] : []),
     capture,
-    children(element("div", undefined, "actions"), probe, goLogs));
+    children(element("div", undefined, "actions"), probe));
 
   const issues = broken ? panel("Файл требует настройки",
     element("p", "Подключение приостановлено: часть правил или групп нельзя применить.", "muted"),
@@ -2463,8 +2485,39 @@ function settings() {
       }, availableUpdate?.available ? "primary" : undefined)
     )
   );
+  const backupCard = panel("Резервная копия",
+    children(element("div", undefined, "actions"),
+      button("Импорт бэкапа", () => {
+        const picker = input("file", "");
+        picker.accept = ".json";
+        picker.onchange = async () => {
+          const file = picker.files?.[0];
+          if (!file) return;
+          try {
+            const text = await file.text();
+            const res = await act({action: "import-backup", text}, null);
+            notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+          } catch (err) {
+            notify(err.message, true);
+          }
+        };
+        picker.click();
+      }, "primary"),
+      button("Экспорт бэкапа", async () => {
+        try {
+          const resp = await fetch("/api/backup");
+          if (!resp.ok) throw new Error("Не удалось выгрузить бэкап");
+          const text = await resp.text();
+          await download({name: "routepanel-backup.json", text});
+        } catch (err) {
+          notify(err.message, true);
+        }
+      })
+    )
+  );
   return [
     updateCard,
+    backupCard,
     panel("Трафик Windows",setting("Режим подключения",capture),
       element("p","TUN запускается с правами администратора. Локальный режим открывает прокси на 127.0.0.1.","muted")),
     panel("Приложение и подписки",
@@ -2472,12 +2525,10 @@ function settings() {
       setting("Автообновление подписок", subInterval),
       setting("Иконка приложения", iconChoices),
       children(element("div", undefined, "actions"),
-        button("Экспорт бэкапа (для Android)", async () => {
+        button("Ярлык на рабочем столе", async () => {
           try {
-            const resp = await fetch("/api/backup");
-            if (!resp.ok) throw new Error("Не удалось выгрузить бэкап");
-            const text = await resp.text();
-            await download({name: "routepanel-backup.json", text});
+            await api("/api/action", {action: "create-shortcut"});
+            notify("Ярлык RoutePanel создан на рабочем столе", false, true);
           } catch (err) {
             notify(err.message, true);
           }
@@ -2526,19 +2577,15 @@ async function pollRuntime() {
     const next = await api(`/api/runtime?view=${encodeURIComponent(page)}&tab=${encodeURIComponent(trafficTab)}`);
     const changed = Boolean(current.running) !== Boolean(next.running);
     const now = Date.now();
-    const downTotal = Number(next.connections?.downloadTotal || 0);
-    const upTotal = Number(next.connections?.uploadTotal || 0);
-    if (next.running && lastTraffic.at && now > lastTraffic.at && downTotal >= lastTraffic.down && upTotal >= lastTraffic.up) {
-      const dt = (now - lastTraffic.at) / 1000;
-      lastTraffic.downMbps = ((downTotal - lastTraffic.down) * 8) / dt / 1_000_000;
-      lastTraffic.upMbps = ((upTotal - lastTraffic.up) * 8) / dt / 1_000_000;
-    } else if (!next.running) {
-      lastTraffic.downMbps = 0;
-      lastTraffic.upMbps = 0;
-    }
+    const downBps = next.running ? Number(next.downBps || 0) : 0;
+    const upBps = next.running ? Number(next.upBps || 0) : 0;
+    const downTotal = Number(next.downTotal ?? next.connections?.downloadTotal ?? 0);
+    const upTotal = Number(next.upTotal ?? next.connections?.uploadTotal ?? 0);
     lastTraffic.down = downTotal;
     lastTraffic.up = upTotal;
     lastTraffic.at = now;
+    lastTraffic.downMbps = (downBps * 8) / 1_000_000;
+    lastTraffic.upMbps = (upBps * 8) / 1_000_000;
     current = next;
     syncShell();
     if (next.ended && changed && !pending && next.logs?.at(-1) !== lastNotified) {
@@ -2557,9 +2604,9 @@ async function pollRuntime() {
       if (tel) {
         const vals = tel.querySelectorAll(".metric-value");
         const subs = tel.querySelectorAll(".metric-sub");
-        if (vals[0]) vals[0].textContent = next.running ? `${lastTraffic.downMbps.toFixed(1)} Мбит/с` : "0 Мбит/с";
+        if (vals[0]) vals[0].textContent = next.running ? formatSpeed(downBps) : "0 Кбит/с";
         if (subs[0]) subs[0].textContent = next.running ? `${bytes(downTotal)} за сессию` : "Нет активной сессии";
-        if (vals[1]) vals[1].textContent = next.running ? `${lastTraffic.upMbps.toFixed(1)} Мбит/с` : "0 Мбит/с";
+        if (vals[1]) vals[1].textContent = next.running ? formatSpeed(upBps) : "0 Кбит/с";
         if (subs[1]) subs[1].textContent = next.running ? `${bytes(upTotal)} за сессию` : "Нет активной сессии";
       }
     }

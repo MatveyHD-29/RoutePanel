@@ -105,6 +105,16 @@ func main() {
 	if err := app.load(); err != nil {
 		log.Fatal(err)
 	}
+	if runtime.GOOS == "windows" && !app.state.DesktopShortcutCreated {
+		go func() {
+			if createDesktopShortcut() == nil {
+				app.mu.Lock()
+				app.state.DesktopShortcutCreated = true
+				_ = app.save()
+				app.mu.Unlock()
+			}
+		}()
+	}
 	if *importDir != "" {
 		if err := app.importDirectory(*importDir); err != nil {
 			log.Fatal(err)

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -63,4 +66,31 @@ func setAutoStart(enabled bool) error {
 		return fmt.Errorf("не удалось включить автозапуск: %w", syscall.Errno(r1))
 	}
 	return nil
+}
+
+func createDesktopShortcut() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, err = filepath.Abs(exe)
+	if err != nil {
+		return err
+	}
+	workDir := filepath.Dir(exe)
+	esc := func(s string) string { return strings.ReplaceAll(s, "'", "''") }
+	ps := fmt.Sprintf(
+		"$ws = New-Object -ComObject WScript.Shell; "+
+			"$desk = [Environment]::GetFolderPath('Desktop'); "+
+			"$lnk = $ws.CreateShortcut((Join-Path $desk 'RoutePanel.lnk')); "+
+			"$lnk.TargetPath = '%s'; "+
+			"$lnk.WorkingDirectory = '%s'; "+
+			"$lnk.IconLocation = '%s,0'; "+
+			"$lnk.Description = 'RoutePanel'; "+
+			"$lnk.Save()",
+		esc(exe), esc(workDir), esc(exe),
+	)
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps)
+	prepareCore(cmd)
+	return cmd.Run()
 }

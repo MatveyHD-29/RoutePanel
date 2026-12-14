@@ -31,8 +31,9 @@ type state struct {
 	WindowHeight     int               `json:"windowHeight,omitempty"`
 	Theme            string            `json:"theme,omitempty"`
 	AutoStart        bool              `json:"autoStart,omitempty"`
-	SubUpdateHours   int               `json:"subUpdateHours,omitempty"`
-	AppIcon          string            `json:"appIcon,omitempty"`
+	SubUpdateHours         int               `json:"subUpdateHours,omitempty"`
+	AppIcon                string            `json:"appIcon,omitempty"`
+	DesktopShortcutCreated bool              `json:"desktopShortcutCreated,omitempty"`
 }
 
 type subscription struct {

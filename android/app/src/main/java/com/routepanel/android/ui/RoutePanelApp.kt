@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
 import com.routepanel.android.data.*
 import com.routepanel.android.vpn.RoutePanelVpnService
@@ -460,7 +462,7 @@ private fun HomeScreen(
             )
             val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
             Text(
-                "$sess  ·  ↓ ${String.format("%.1f", runtime.downMbps)}  ·  ↑ ${String.format("%.1f", runtime.upMbps)} Мбит/с",
+                "$sess  ·  ↓ ${formatSpeedMbps(runtime.downMbps)}  ·  ↑ ${formatSpeedMbps(runtime.upMbps)}",
                 fontSize = 11.sp,
                 color = p.muted
             )
@@ -659,33 +661,38 @@ private fun ServersScreen(
 
     if (showAddServer) {
         var links by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddServer = false },
-            title = { Text("Добавить серверы") },
-            text = { OutlinedTextField(value = links, onValueChange = { links = it }, label = { Text("vless://, http://, socks5://, hy2://…") }, minLines = 4, maxLines = 6) },
+        RpDialog(
+            p = p,
+            title = "Добавить серверы",
+            onDismiss = { showAddServer = false },
             confirmButton = {
                 PillBtn(p, "Добавить", primary = true) {
                     runCatching { repository.addProfilesFromText(links) }
                         .onSuccess { (added, _) -> showAddServer = false; onNotify("Добавлено серверов: $added") }
                         .onFailure { onNotify(it.message ?: "Ошибка импорта") }
                 }
-            },
-            dismissButton = { TextButton(onClick = { showAddServer = false }) { Text("Отмена") } }
-        )
+            }
+        ) {
+            OutlinedTextField(
+                value = links,
+                onValueChange = { links = it },
+                label = { Text("vless://, http://, socks5://, hy2://…") },
+                minLines = 4,
+                maxLines = 6,
+                colors = rpFieldColors(p),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 
     if (showAddSub) {
         var subName by remember { mutableStateOf("") }
         var subUrl by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddSub = false },
-            title = { Text("Добавить подписку") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = subName, onValueChange = { subName = it }, label = { Text("Название (необязательно)") }, singleLine = true)
-                    OutlinedTextField(value = subUrl, onValueChange = { subUrl = it }, label = { Text("URL подписки") }, singleLine = true)
-                }
-            },
+        RpDialog(
+            p = p,
+            title = "Добавить подписку",
+            onDismiss = { showAddSub = false },
             confirmButton = {
                 PillBtn(p, "Загрузить", primary = true) {
                     scope.launch {
@@ -694,55 +701,59 @@ private fun ServersScreen(
                             .onFailure { onNotify("Ошибка: ${it.message}") }
                     }
                 }
-            },
-            dismissButton = { TextButton(onClick = { showAddSub = false }) { Text("Отмена") } }
-        )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = subName, onValueChange = { subName = it }, label = { Text("Название (необязательно)") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = subUrl, onValueChange = { subUrl = it }, label = { Text("URL подписки") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+            }
+        }
     }
 
     renameProfileTarget?.let { prof ->
         var text by remember(prof.id) { mutableStateOf(prof.name) }
-        AlertDialog(
-            onDismissRequest = { renameProfileTarget = null },
-            title = { Text("Переименовать сервер") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Название") }, singleLine = true)
-                    if (prof.customName && prof.originalName.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Исходное: ${prof.originalName}", fontSize = 12.sp, color = p.muted, modifier = Modifier.weight(1f))
-                            TextButton(onClick = {
-                                repository.resetProfileName(prof.id)
-                                renameProfileTarget = null
-                                onNotify("Название сброшено")
-                            }) { Text("Сбросить") }
-                        }
-                    }
-                }
-            },
+        RpDialog(
+            p = p,
+            title = "Переименовать сервер",
+            onDismiss = { renameProfileTarget = null },
             confirmButton = {
                 PillBtn(p, "Сохранить", primary = true) {
                     runCatching { repository.renameProfile(prof.id, text) }
                         .onSuccess { renameProfileTarget = null; onNotify("Сервер переименован") }
                 }
-            },
-            dismissButton = { TextButton(onClick = { renameProfileTarget = null }) { Text("Отмена") } }
-        )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Название") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                if (prof.customName && prof.originalName.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Исходное: ${prof.originalName}", fontSize = 12.sp, color = p.muted, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            repository.resetProfileName(prof.id)
+                            renameProfileTarget = null
+                            onNotify("Название сброшено")
+                        }) { Text("Сбросить", color = p.accent) }
+                    }
+                }
+            }
+        }
     }
 
     renameSubTarget?.let { sub ->
         var text by remember(sub.id) { mutableStateOf(sub.name) }
-        AlertDialog(
-            onDismissRequest = { renameSubTarget = null },
-            title = { Text("Переименовать подписку") },
-            text = { OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Название подписки") }, singleLine = true) },
+        RpDialog(
+            p = p,
+            title = "Переименовать подписку",
+            onDismiss = { renameSubTarget = null },
             confirmButton = {
                 PillBtn(p, "Сохранить", primary = true) {
                     runCatching { repository.renameSubscription(sub.id, text) }
                         .onSuccess { renameSubTarget = null; onNotify("Подписка переименована") }
                 }
-            },
-            dismissButton = { TextButton(onClick = { renameSubTarget = null }) { Text("Отмена") } }
-        )
+            }
+        ) {
+            OutlinedTextField(value = text, onValueChange = { text = it }, label = { Text("Название подписки") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -943,34 +954,10 @@ private fun RoutingScreen(
         val policies = listOf("DIRECT", "PROXY", "REJECT") + state.profiles.map { it.name }
         val icons = listOf("globe", "google", "gemini", "bank", "video", "work", "game", "chat", "shield")
 
-        AlertDialog(
-            onDismissRequest = { creatingNew = false; editingGroup = null },
-            title = { Text(if (creatingNew) "Новая группа правил" else "Изменить группу") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = gName, onValueChange = { gName = it }, label = { Text("Название") }, singleLine = true)
-                    Text("Маршрут", fontSize = 12.sp, color = p.muted)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        policies.forEach { pol ->
-                            FilterChip(selected = gPolicy == pol, onClick = { gPolicy = pol }, label = { Text(pol, fontSize = 11.sp) })
-                        }
-                    }
-                    Text("Иконка", fontSize = 12.sp, color = p.muted)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        icons.forEach { ic ->
-                            Surface(
-                                onClick = { gIcon = ic },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (gIcon == ic) p.accent.copy(alpha = 0.16f) else p.page,
-                                border = BorderStroke(1.dp, if (gIcon == ic) p.accent else p.line)
-                            ) {
-                                Box(Modifier.padding(8.dp)) { RuleGroupIcon(ic, 20.dp) }
-                            }
-                        }
-                    }
-                    OutlinedTextField(value = gRules, onValueChange = { gRules = it }, label = { Text("Домены (по одному на строку)") }, minLines = 4, maxLines = 6)
-                }
-            },
+        RpDialog(
+            p = p,
+            title = if (creatingNew) "Новая группа правил" else "Изменить группу",
+            onDismiss = { creatingNew = false; editingGroup = null },
             confirmButton = {
                 PillBtn(p, "Сохранить", primary = true) {
                     val cleanName = gName.trim()
@@ -986,9 +973,49 @@ private fun RoutingScreen(
                     editingGroup = null
                     onNotify("Группа «$cleanName» сохранена")
                 }
-            },
-            dismissButton = { TextButton(onClick = { creatingNew = false; editingGroup = null }) { Text("Отмена") } }
-        )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = gName,
+                    onValueChange = { gName = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    colors = rpFieldColors(p),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Маршрут", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    policies.forEach { pol ->
+                        RpChip(p = p, text = pol, selected = gPolicy == pol) { gPolicy = pol }
+                    }
+                }
+                Text("Иконка", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    icons.forEach { ic ->
+                        Surface(
+                            onClick = { gIcon = ic },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (gIcon == ic) p.accent.copy(alpha = 0.18f) else p.panel,
+                            border = BorderStroke(1.2.dp, if (gIcon == ic) p.accent else p.lineStrong)
+                        ) {
+                            Box(Modifier.padding(8.dp)) { RuleGroupIcon(ic, 20.dp) }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = gRules,
+                    onValueChange = { gRules = it },
+                    label = { Text("Домены (по одному на строку)") },
+                    minLines = 4,
+                    maxLines = 6,
+                    colors = rpFieldColors(p),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
@@ -1049,23 +1076,24 @@ private fun AppsRoutingSection(
                     },
                     shape = RoundedCornerShape(30.dp),
                     color = if (sel) p.controlBg else p.panel,
-                    border = BorderStroke(1.dp, if (sel) p.controlBg else p.line),
+                    border = BorderStroke(1.2.dp, if (sel) p.controlBg else p.lineStrong),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(label, fontSize = 11.sp, color = if (sel) p.controlFg else p.ink, maxLines = 1)
+                    Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
+                        Text(label, fontSize = 11.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = if (sel) p.controlFg else p.ink, maxLines = 1)
                     }
                 }
             }
         }
 
-        Text(modeHint, fontSize = 12.sp, color = p.muted)
+        Text(modeHint, fontSize = 12.sp, color = p.ink.copy(alpha = 0.8f))
 
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
             placeholder = { Text("Поиск приложения…", fontSize = 13.sp) },
             singleLine = true,
+            colors = rpFieldColors(p),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         )
@@ -1202,19 +1230,10 @@ private fun LogsScreen(
         val existingGroups = remember(state.confText) { ConfManager.parse(state.confText).groups }
         var targetName by remember { mutableStateOf(existingGroups.firstOrNull()?.name ?: "Банки") }
         var targetPolicy by remember { mutableStateOf("DIRECT") }
-        AlertDialog(
-            onDismissRequest = { showAddToGroup = false },
-            title = { Text("Добавить домены (${selected.size})") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = targetName, onValueChange = { targetName = it }, label = { Text("Название группы") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("DIRECT", "PROXY", "REJECT").forEach { pol ->
-                            FilterChip(selected = targetPolicy == pol, onClick = { targetPolicy = pol }, label = { Text(pol) })
-                        }
-                    }
-                }
-            },
+        RpDialog(
+            p = p,
+            title = "Добавить домены (${selected.size})",
+            onDismiss = { showAddToGroup = false },
             confirmButton = {
                 PillBtn(p, "Добавить", primary = true) {
                     val entries = selected.map { RuleEntry("DOMAIN-SUFFIX", it, targetPolicy) }
@@ -1224,9 +1243,17 @@ private fun LogsScreen(
                     showAddToGroup = false
                     onNotify("Домены добавлены в «$targetName»")
                 }
-            },
-            dismissButton = { TextButton(onClick = { showAddToGroup = false }) { Text("Отмена") } }
-        )
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = targetName, onValueChange = { targetName = it }, label = { Text("Название группы") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("DIRECT", "PROXY", "REJECT").forEach { pol ->
+                        RpChip(p = p, text = pol, selected = targetPolicy == pol) { targetPolicy = pol }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1405,28 +1432,116 @@ private fun SettingsScreen(
 
     if (showRawConf) {
         var text by remember(state.confText) { mutableStateOf(state.confText) }
-        AlertDialog(
-            onDismissRequest = { showRawConf = false },
-            title = { Text(state.confName) },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    minLines = 10,
-                    maxLines = 14,
-                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                )
-            },
+        RpDialog(
+            p = p,
+            title = state.confName,
+            onDismiss = { showRawConf = false },
             confirmButton = {
                 PillBtn(p, "Сохранить", primary = true) {
                     repository.update { it.copy(confText = text) }
                     showRawConf = false
                     onNotify("Конфигурация сохранена")
                 }
-            },
-            dismissButton = { TextButton(onClick = { showRawConf = false }) { Text("Отмена") } }
+            }
+        ) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                minLines = 10,
+                maxLines = 14,
+                colors = rpFieldColors(p),
+                shape = RoundedCornerShape(14.dp),
+                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun RpDialog(
+    p: RpPalette,
+    title: String,
+    onDismiss: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = p.page,
+            border = BorderStroke(1.dp, p.lineStrong),
+            shadowElevation = 18.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = p.ink)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Закрыть", tint = p.muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+                content()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PillBtn(p, "Отмена", primary = false, onClick = onDismiss)
+                    confirmButton()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RpChip(p: RpPalette, text: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(30.dp),
+        color = if (selected) p.controlBg else p.panel,
+        border = BorderStroke(1.2.dp, if (selected) p.controlBg else p.lineStrong)
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) p.controlFg else p.ink,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }
+}
+
+@Composable
+private fun rpFieldColors(p: RpPalette) = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = p.ink,
+    unfocusedTextColor = p.ink,
+    cursorColor = p.accent,
+    focusedBorderColor = p.accent,
+    unfocusedBorderColor = p.lineStrong,
+    focusedLabelColor = p.accent,
+    unfocusedLabelColor = p.ink.copy(alpha = 0.7f),
+    focusedPlaceholderColor = p.muted,
+    unfocusedPlaceholderColor = p.muted,
+    focusedContainerColor = p.panel,
+    unfocusedContainerColor = p.panel
+)
+
+private fun formatSpeedMbps(mbps: Double): String {
+    if (mbps <= 0.001) return "0 Кбит/с"
+    return if (mbps < 1.0) "${(mbps * 1000).toInt()} Кбит/с"
+    else String.format("%.1f Мбит/с", mbps)
 }
 
 private fun formatDuration(ms: Long): String {

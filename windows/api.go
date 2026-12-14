@@ -125,10 +125,20 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	connPayload := connections
+	downTotal := e.downTotal.Load()
+	upTotal := e.upTotal.Load()
+	if connections != nil {
+		if v, ok := connections["downloadTotal"].(float64); ok && int64(v) > downTotal {
+			downTotal = int64(v)
+		}
+		if v, ok := connections["uploadTotal"].(float64); ok && int64(v) > upTotal {
+			upTotal = int64(v)
+		}
+	}
 	if !full && !(view == "traffic" && tab == "active") && connections != nil {
 		connPayload = object{
-			"downloadTotal": connections["downloadTotal"],
-			"uploadTotal":   connections["uploadTotal"],
+			"downloadTotal": downTotal,
+			"uploadTotal":   upTotal,
 		}
 	}
 	var logsPayload []string
@@ -146,6 +156,7 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, object{
 		"running": true, "port": e.port, "logs": logsPayload,
 		"connections": connPayload, "connectionError": err != nil, "startedAt": e.startedAt, "capture": e.capture, "routeLabels": e.routeLabels,
+		"downBps": e.downBps.Load(), "upBps": e.upBps.Load(), "downTotal": downTotal, "upTotal": upTotal,
 		"groups": e.groups, "activeMembers": active, "recordedDomains": recorded, "recordStartedAt": recordStarted,
 	})
 }
@@ -176,6 +187,23 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 	if input.Action == "open-github" {
 		openExternalURL("https://github.com/" + githubRepo)
 		respond(w, 200, object{"ok": true})
+		return
+	}
+	if input.Action == "create-shortcut" {
+		if err := createDesktopShortcut(); err != nil {
+			respond(w, 400, object{"error": "Не удалось создать ярлык: " + err.Error()})
+			return
+		}
+		respond(w, 200, object{"ok": true})
+		return
+	}
+	if input.Action == "import-backup" {
+		imported, err := app.importBackupJSON([]byte(input.Text))
+		if err != nil {
+			respond(w, 400, object{"error": err.Error()})
+			return
+		}
+		respond(w, 200, imported)
 		return
 	}
 	if input.Action == "check-update" {
@@ -922,4 +950,110 @@ func (app *application) renamePolicyReferences(oldName, newName string) {
 func profileKey(p profile) string {
 	raw, _ := json.Marshal(p.Outbound)
 	return p.Name + "\n" + string(raw)
+}
+
+func (app *application) importBackupJSON(raw []byte) (object, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, fmt.Errorf("пустой файл резервной копии")
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return nil, fmt.Errorf("некорректный JSON резервной копии")
+	}
+
+	var winState state
+	_ = json.Unmarshal([]byte(trimmed), &winState)
+
+	// Also support Android backup format (profiles with outboundJson string + confText/confName)
+	var androidProfiles []struct {
+		ID           string `json:"id"`
+		Name         string `json:"name"`
+		OriginalName string `json:"originalName"`
+		CustomName   bool   `json:"customName"`
+		Source       string `json:"source"`
+		OutboundJson string `json:"outboundJson"`
+	}
+	if pRaw, ok := payload["profiles"]; ok {
+		_ = json.Unmarshal(pRaw, &androidProfiles)
+	}
+	var mergedProfiles []profile
+	if len(winState.Profiles) > 0 {
+		for i, p := range winState.Profiles {
+			if len(p.Outbound) == 0 && i < len(androidProfiles) && androidProfiles[i].OutboundJson != "" {
+				var ob object
+				if json.Unmarshal([]byte(androidProfiles[i].OutboundJson), &ob) == nil {
+					p.Outbound = ob
+				}
+			}
+			if len(p.Outbound) == 0 {
+				continue
+			}
+			if p.ID == "" {
+				p.ID = randomID()[:16]
+			}
+			if p.OriginalName == "" {
+				p.OriginalName = p.Name
+			}
+			mergedProfiles = append(mergedProfiles, p)
+		}
+	}
+
+	var confText, confName string
+	if ct, ok := payload["confText"]; ok {
+		_ = json.Unmarshal(ct, &confText)
+	}
+	if cn, ok := payload["confName"]; ok {
+		_ = json.Unmarshal(cn, &confName)
+	}
+
+	app.mu.Lock()
+	defer app.mu.Unlock()
+
+	if len(mergedProfiles) > 0 {
+		app.state.Profiles = mergedProfiles
+	}
+	if len(winState.Subscriptions) > 0 {
+		app.state.Subscriptions = winState.Subscriptions
+	}
+	if len(winState.Documents) > 0 {
+		app.state.Documents = winState.Documents
+		if winState.ActiveDoc != "" {
+			app.state.ActiveDoc = winState.ActiveDoc
+		} else {
+			app.state.ActiveDoc = winState.Documents[0].Name
+		}
+	} else if strings.TrimSpace(confText) != "" {
+		name := strings.TrimSpace(confName)
+		if name == "" {
+			name = "routepanel.conf"
+		}
+		if !strings.HasSuffix(strings.ToLower(name), ".conf") {
+			name += ".conf"
+		}
+		_ = app.putDocument(document{Name: name, Text: confText})
+		app.state.ActiveDoc = name
+	}
+	if len(winState.Modules) > 0 {
+		app.state.Modules = winState.Modules
+	}
+	if winState.ActiveProfile != "" {
+		app.state.ActiveProfile = winState.ActiveProfile
+	} else if len(app.state.Profiles) > 0 {
+		app.state.ActiveProfile = app.state.Profiles[0].ID
+	}
+	if winState.Mode == "rules" || winState.Mode == "proxy" || winState.Mode == "direct" {
+		app.state.Mode = winState.Mode
+	}
+	if winState.Capture == "system" || winState.Capture == "tun" || winState.Capture == "local" {
+		app.state.Capture = winState.Capture
+	}
+	if err := app.save(); err != nil {
+		return nil, err
+	}
+	return object{
+		"profiles":      len(app.state.Profiles),
+		"subscriptions": len(app.state.Subscriptions),
+		"documents":     len(app.state.Documents),
+	}, nil
 }

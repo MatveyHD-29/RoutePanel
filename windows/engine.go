@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -43,6 +44,10 @@ type engine struct {
 	apiClient   *http.Client
 	capture     string
 	err         error
+	downBps     atomic.Int64
+	upBps       atomic.Int64
+	downTotal   atomic.Int64
+	upTotal     atomic.Int64
 }
 
 func cleanupOrphanCore(dir string) {
@@ -175,9 +180,8 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 	}
 	if exp, ok := compiled.Config["experimental"].(object); ok {
 		exp["cache_file"] = object{
-			"enabled":    true,
-			"path":       filepath.Join(app.dir, "cache.db"),
-			"store_rdrc": true,
+			"enabled": true,
+			"path":    filepath.Join(app.dir, "cache.db"),
 		}
 	}
 	configFile := filepath.Join(e.dir, "config.json")
@@ -275,6 +279,7 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 					}()
 				}
 				e.startedAt = time.Now()
+				go e.streamTraffic()
 				if s.Mode == "rules" {
 					for _, group := range compiled.Fallbacks {
 						go e.monitorFallback(group)
@@ -282,6 +287,58 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 				}
 				return e, nil
 			}
+		}
+	}
+}
+
+func (e *engine) streamTraffic() {
+	streamClient := &http.Client{Transport: e.apiClient.Transport}
+	for {
+		select {
+		case <-e.done:
+			return
+		default:
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			<-e.done
+			cancel()
+		}()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+loopback(e.apiPort)+"/traffic", nil)
+		if err != nil {
+			cancel()
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+e.secret)
+		resp, err := streamClient.Do(req)
+		if err != nil {
+			cancel()
+			select {
+			case <-e.done:
+				return
+			case <-time.After(1500 * time.Millisecond):
+				continue
+			}
+		}
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			var sample struct {
+				Up   int64 `json:"up"`
+				Down int64 `json:"down"`
+			}
+			if json.Unmarshal(scanner.Bytes(), &sample) == nil {
+				e.downBps.Store(sample.Down)
+				e.upBps.Store(sample.Up)
+				e.downTotal.Add(sample.Down)
+				e.upTotal.Add(sample.Up)
+			}
+		}
+		resp.Body.Close()
+		cancel()
+		select {
+		case <-e.done:
+			return
+		case <-time.After(time.Second):
 		}
 	}
 }
