@@ -444,8 +444,22 @@ func tcpPingProfile(ctx context.Context, p profile) (int, error) {
 	switch v := p.Outbound["server_port"].(type) {
 	case int:
 		port = v
+	case int64:
+		port = int(v)
+	case uint16:
+		port = int(v)
+	case uint:
+		port = int(v)
+	case uint64:
+		port = int(v)
 	case float64:
 		port = int(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			port = int(n)
+		}
+	case string:
+		port, _ = strconv.Atoi(strings.TrimSpace(v))
 	}
 	if host == "" || port <= 0 {
 		return 0, errors.New("у сервера не указан адрес или порт")
