@@ -158,6 +158,8 @@ func main() {
 	fmt.Println("RoutePanel:", address)
 	fmt.Println("sing-box:", app.binary)
 	if *visible {
+		closeAppWindows()
+		time.Sleep(150 * time.Millisecond)
 		if err := openWindow(address, *data, app.state.WindowWidth, app.state.WindowHeight); err != nil {
 			log.Print(err)
 		}
@@ -170,6 +172,7 @@ func main() {
 	select {
 	case <-signals:
 	case <-app.closing:
+		closeAppWindows()
 	}
 	close(stopAuto)
 	app.mu.Lock()

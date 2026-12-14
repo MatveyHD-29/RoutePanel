@@ -16,14 +16,29 @@ var (
 	getMessageW          = user32.NewProc("GetMessageW")
 	translateMessage     = user32.NewProc("TranslateMessage")
 	dispatchMessageW     = user32.NewProc("DispatchMessageW")
+	findWindowW          = user32.NewProc("FindWindowW")
+	postMessageW         = user32.NewProc("PostMessageW")
 	getModuleHandleW     = kernel.NewProc("GetModuleHandleW")
 	shutdownAppRef       *application
 )
 
 const (
+	wmClose           = 0x0010
 	wmQueryEndSession = 0x0011
 	wmEndSession      = 0x0016
 )
+
+func closeAppWindows() {
+	className, _ := syscall.UTF16PtrFromString("Chrome_WidgetWin_1")
+	title, _ := syscall.UTF16PtrFromString("RoutePanel")
+	for i := 0; i < 8; i++ {
+		hwnd, _, _ := findWindowW.Call(uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(title)))
+		if hwnd == 0 {
+			break
+		}
+		postMessageW.Call(hwnd, wmClose, 0, 0)
+	}
+}
 
 type wndClassExW struct {
 	Size       uint32
