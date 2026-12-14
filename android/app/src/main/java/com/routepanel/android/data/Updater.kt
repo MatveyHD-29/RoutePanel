@@ -10,7 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Updater {
-    const val CURRENT_VERSION = "1.2.0"
+    const val CURRENT_VERSION = "1.2.2"
     const val GITHUB_REPO = "MatveyHD-29/RoutePanel"
     const val GITHUB_URL = "https://github.com/$GITHUB_REPO"
 

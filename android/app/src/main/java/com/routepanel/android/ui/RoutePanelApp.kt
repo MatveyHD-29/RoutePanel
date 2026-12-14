@@ -1161,64 +1161,211 @@ private fun LogsScreen(
     repository: AppRepository,
     onNotify: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var paused by remember { mutableStateOf(false) }
     var frozen by remember { mutableStateOf<List<RecordedDomainGroup>>(emptyList()) }
     var selected by remember { mutableStateOf(setOf<String>()) }
+    var hideAdded by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf("") }
     var showAddToGroup by remember { mutableStateOf(false) }
-    val domains = if (paused) frozen else runtime.recordedDomains
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillBtn(p, "Домены (${domains.size})", primary = subTab == 0) { onSubTabChange(0) }
-            PillBtn(p, "Журнал", primary = subTab == 1) { onSubTabChange(1) }
-            Spacer(Modifier.weight(1f))
-            if (subTab == 0) {
-                IconButton(onClick = {
-                    if (!paused) frozen = runtime.recordedDomains
-                    paused = !paused
-                }) {
-                    Icon(if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, "Пауза", tint = p.ink)
+    val parsedConf = remember(state.confText) { ConfManager.parse(state.confText) }
+    val domainGroupMap = remember(parsedConf) {
+        val map = linkedMapOf<String, String>()
+        for (g in parsedConf.groups) {
+            for (r in g.rules) {
+                val v = r.value.trim().lowercase().trimStart('.')
+                if (v.isNotEmpty() && (r.kind == "DOMAIN" || r.kind == "DOMAIN-SUFFIX" || r.kind == "DOMAIN-KEYWORD")) {
+                    map.putIfAbsent(v, g.name)
                 }
             }
         }
+        map
+    }
+    fun findExistingGroup(domain: String): String? {
+        val d = domain.lowercase()
+        domainGroupMap[d]?.let { return it }
+        for ((ruleVal, gName) in domainGroupMap) {
+            if (d.endsWith(".$ruleVal")) return gName
+        }
+        return null
+    }
 
-        if (subTab == 0 && selected.isNotEmpty()) {
-            PillBtn(p, "Добавить выбранные (${selected.size}) в группу", primary = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                showAddToGroup = true
+    val rawDomains = if (paused) frozen else runtime.recordedDomains
+    val visibleDomains = remember(rawDomains, hideAdded, search, domainGroupMap) {
+        val q = search.trim().lowercase()
+        rawDomains.filter { g ->
+            val matchSearch = q.isEmpty() || g.baseDomain.contains(q, ignoreCase = true) ||
+                g.hosts.any { it.host.contains(q, ignoreCase = true) }
+            val matchAdded = !hideAdded || findExistingGroup(g.baseDomain) == null
+            matchSearch && matchAdded
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        // Compact top bar: tabs + hide-added toggle
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PillBtn(p, "Домены (${visibleDomains.size})", primary = subTab == 0) { onSubTabChange(0) }
+            PillBtn(p, "Журнал", primary = subTab == 1) { onSubTabChange(1) }
+            Spacer(Modifier.weight(1f))
+            if (subTab == 0) {
+                RpChip(
+                    p = p,
+                    text = if (hideAdded) "Новые ✓" else "Скрыть доб.",
+                    selected = hideAdded
+                ) { hideAdded = !hideAdded }
             }
         }
 
         if (subTab == 0) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-                if (domains.isEmpty()) {
-                    item { Text("Подключите VPN и откройте сайт — домены появятся здесь.", color = p.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp)) }
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text("Поиск домена…", fontSize = 13.sp) },
+                singleLine = true,
+                colors = rpFieldColors(p),
+                shape = RoundedCornerShape(14.dp),
+                trailingIcon = if (search.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { search = "" }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Close, "Очистить", tint = p.muted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                } else null,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            )
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 10.dp)
+            ) {
+                if (visibleDomains.isEmpty()) {
+                    item {
+                        Text(
+                            if (rawDomains.isEmpty()) "Подключите VPN и откройте сайт — домены появятся здесь."
+                            else if (hideAdded) "Все записанные домены уже добавлены в группы."
+                            else "Ничего не найдено по запросу «$search».",
+                            color = p.muted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(top = 16.dp)
+                        )
+                    }
                 }
-                items(domains, key = { it.baseDomain }) { g ->
+                items(visibleDomains, key = { it.baseDomain }) { g ->
                     val checked = g.baseDomain in selected
+                    val existingGroup = findExistingGroup(g.baseDomain)
+                    val toggleSelect = {
+                        if (!paused) { frozen = runtime.recordedDomains; paused = true }
+                        selected = if (checked) selected - g.baseDomain else selected + g.baseDomain
+                    }
                     Surface(
-                        onClick = {
-                            if (!paused) { frozen = runtime.recordedDomains; paused = true }
-                            selected = if (checked) selected - g.baseDomain else selected + g.baseDomain
-                        },
+                        onClick = toggleSelect,
                         shape = RoundedCornerShape(14.dp),
-                        color = p.page,
+                        color = if (checked) p.cream else p.page,
                         border = BorderStroke(1.dp, if (checked) p.accent else p.line)
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = checked, onCheckedChange = {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Checkbox(checked = checked, onCheckedChange = { toggleSelect() })
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(g.baseDomain, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${g.lastRoute} · ${g.hits}", fontSize = 11.sp, color = p.muted)
+                                    if (existingGroup != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = p.accent.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                "В группе: $existingGroup",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = p.accent,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Thumb-friendly bottom action bar
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = p.panel,
+                border = BorderStroke(1.dp, p.lineStrong),
+                shadowElevation = 4.dp
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selected.isNotEmpty()) {
+                        PillBtn(p, "Сбросить", primary = false) {
+                            selected = emptySet()
+                        }
+                        PillBtn(
+                            p = p,
+                            text = "+ В группу (${selected.size})",
+                            primary = true,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            showAddToGroup = true
+                        }
+                    } else {
+                        PillBtn(
+                            p = p,
+                            text = if (paused) "Продолжить" else "Пауза",
+                            primary = paused,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (!paused) frozen = runtime.recordedDomains
+                            paused = !paused
+                        }
+                        PillBtn(
+                            p = p,
+                            text = "Выбрать все",
+                            primary = false,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (visibleDomains.isNotEmpty()) {
                                 if (!paused) { frozen = runtime.recordedDomains; paused = true }
-                                selected = if (checked) selected - g.baseDomain else selected + g.baseDomain
-                            })
-                            Column(Modifier.weight(1f)) {
-                                Text(g.baseDomain, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.ink)
-                                Text("${g.lastRoute} · запросов: ${g.hits}", fontSize = 11.sp, color = p.muted)
+                                selected = visibleDomains.map { it.baseDomain }.toSet()
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                RoutePanelVpnService.clearRecordedDomains(context)
+                                frozen = emptyList()
+                                selected = emptySet()
+                                onNotify("Список доменов очищен")
+                            },
+                            shape = RoundedCornerShape(30.dp),
+                            color = p.page,
+                            border = BorderStroke(1.dp, p.lineStrong)
+                        ) {
+                            Box(Modifier.padding(horizontal = 11.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.DeleteOutline, "Очистить", tint = p.ink, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
             }
         } else {
-            LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
+            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
                 items(runtime.logs.reversed()) { line ->
                     Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
                 }
@@ -1227,28 +1374,43 @@ private fun LogsScreen(
     }
 
     if (showAddToGroup) {
-        val existingGroups = remember(state.confText) { ConfManager.parse(state.confText).groups }
+        val existingGroups = parsedConf.groups
         var targetName by remember { mutableStateOf(existingGroups.firstOrNull()?.name ?: "Банки") }
-        var targetPolicy by remember { mutableStateOf("DIRECT") }
+        var targetPolicy by remember { mutableStateOf(existingGroups.firstOrNull()?.policy ?: "DIRECT") }
+        val policies = listOf("DIRECT", "PROXY", "REJECT") + state.profiles.map { it.name }
         RpDialog(
             p = p,
             title = "Добавить домены (${selected.size})",
             onDismiss = { showAddToGroup = false },
             confirmButton = {
                 PillBtn(p, "Добавить", primary = true) {
+                    val clean = targetName.trim()
+                    if (clean.isEmpty()) return@PillBtn
                     val entries = selected.map { RuleEntry("DOMAIN-SUFFIX", it, targetPolicy) }
-                    val icon = ConfManager.autoIconForName(targetName)
-                    repository.update { it.copy(confText = ConfManager.addRulesToGroup(it.confText, targetName.trim(), targetPolicy, icon, entries)) }
+                    val icon = ConfManager.autoIconForName(clean)
+                    repository.update { it.copy(confText = ConfManager.addRulesToGroup(it.confText, clean, targetPolicy, icon, entries)) }
                     selected = emptySet()
                     showAddToGroup = false
-                    onNotify("Домены добавлены в «$targetName»")
+                    onNotify("Домены добавлены в «$clean»")
                 }
             }
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (existingGroups.isNotEmpty()) {
+                    Text("Существующие группы", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        existingGroups.forEach { g ->
+                            RpChip(p = p, text = g.name, selected = targetName.equals(g.name, true)) {
+                                targetName = g.name
+                                targetPolicy = g.policy
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(value = targetName, onValueChange = { targetName = it }, label = { Text("Название группы") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("DIRECT", "PROXY", "REJECT").forEach { pol ->
+                Text("Маршрут", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink.copy(alpha = 0.8f))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    policies.forEach { pol ->
                         RpChip(p = p, text = pol, selected = targetPolicy == pol) { targetPolicy = pol }
                     }
                 }

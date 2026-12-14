@@ -33,6 +33,7 @@ class RoutePanelVpnService : VpnService() {
         const val ACTION_START = "com.routepanel.android.START"
         const val ACTION_STOP = "com.routepanel.android.STOP"
         const val ACTION_SWITCH_PROXY = "com.routepanel.android.SWITCH_PROXY"
+        const val ACTION_CLEAR_DOMAINS = "com.routepanel.android.CLEAR_DOMAINS"
         const val EXTRA_NODE_TAG = "node_tag"
         private const val CHANNEL_ID = "routepanel_vpn"
         private const val NOTIF_ID = 1001
@@ -61,6 +62,14 @@ class RoutePanelVpnService : VpnService() {
                 .setAction(ACTION_SWITCH_PROXY)
                 .putExtra(EXTRA_NODE_TAG, nodeTag)
             runCatching { context.startService(intent) }
+        }
+
+        fun clearRecordedDomains(context: Context) {
+            _runtime.value = _runtime.value.copy(recordedDomains = emptyList())
+            if (_runtime.value.connected) {
+                val intent = Intent(context, RoutePanelVpnService::class.java).setAction(ACTION_CLEAR_DOMAINS)
+                runCatching { context.startService(intent) }
+            }
         }
     }
 
@@ -100,6 +109,10 @@ class RoutePanelVpnService : VpnService() {
             ACTION_SWITCH_PROXY -> {
                 val tag = intent.getStringExtra(EXTRA_NODE_TAG) ?: return START_STICKY
                 scope.launch { callClashPut("/proxies/proxy", JSONObject().put("name", tag).toString()) }
+            }
+            ACTION_CLEAR_DOMAINS -> {
+                synchronized(domainHits) { domainHits.clear() }
+                _runtime.value = _runtime.value.copy(recordedDomains = emptyList())
             }
             else -> {
                 startForeground(NOTIF_ID, buildNotification("Подключение…"))
