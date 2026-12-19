@@ -13,8 +13,11 @@ import (
 	"unsafe"
 )
 
-const autoStartKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
-const autoStartValueName = "RoutePanel"
+const (
+	autoStartKeyPath    = `Software\Microsoft\Windows\CurrentVersion\Run`
+	autoStartValueName  = "RoutePanel"
+	autoStartTaskName   = "RoutePanelAutoStart"
+)
 
 func openAutoStartKey(access uint32) (syscall.Handle, error) {
 	path, _ := syscall.UTF16PtrFromString(autoStartKeyPath)
@@ -23,7 +26,16 @@ func openAutoStartKey(access uint32) (syscall.Handle, error) {
 	return key, err
 }
 
+func hasScheduledTask() bool {
+	cmd := exec.Command("schtasks.exe", "/Query", "/TN", autoStartTaskName)
+	prepareCore(cmd)
+	return cmd.Run() == nil
+}
+
 func getAutoStart() bool {
+	if hasScheduledTask() {
+		return true
+	}
 	key, err := openAutoStartKey(syscall.KEY_QUERY_VALUE)
 	if err != nil {
 		return false
@@ -35,25 +47,59 @@ func getAutoStart() bool {
 	return err == nil && size > 0
 }
 
-func setAutoStart(enabled bool) error {
+func removeLegacyRunKey() {
 	key, err := openAutoStartKey(syscall.KEY_SET_VALUE)
 	if err != nil {
-		return fmt.Errorf("не удалось открыть автозапуск Windows: %w", err)
+		return
 	}
 	defer syscall.RegCloseKey(key)
 	field, _ := syscall.UTF16PtrFromString(autoStartValueName)
+	r1, _, _ := deleteProxyValue.Call(uintptr(key), uintptr(unsafe.Pointer(field)))
+	if r1 != 0 && !errors.Is(syscall.Errno(r1), syscall.ERROR_FILE_NOT_FOUND) {
+		return
+	}
+}
+
+func setAutoStart(enabled bool) error {
 	if !enabled {
-		r1, _, _ := deleteProxyValue.Call(uintptr(key), uintptr(unsafe.Pointer(field)))
-		if r1 != 0 && !errors.Is(syscall.Errno(r1), syscall.ERROR_FILE_NOT_FOUND) {
-			return fmt.Errorf("не удалось отключить автозапуск: %w", syscall.Errno(r1))
-		}
+		delCmd := exec.Command("schtasks.exe", "/Delete", "/TN", autoStartTaskName, "/F")
+		prepareCore(delCmd)
+		_ = delCmd.Run()
+		removeLegacyRunKey()
 		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	val := regStringValue(`"` + exe + `"`)
+	exe, err = filepath.Abs(exe)
+	if err != nil {
+		return err
+	}
+	// Remove legacy Run key so the app never launches twice
+	removeLegacyRunKey()
+	taskCmd := fmt.Sprintf(`"%s" -minimized`, exe)
+
+	// Prefer Task Scheduler with HighestAvailable so TUN mode starts silently without UAC prompt.
+	createHigh := exec.Command("schtasks.exe", "/Create", "/F", "/SC", "ONLOGON", "/RL", "HIGHEST", "/TN", autoStartTaskName, "/TR", taskCmd)
+	prepareCore(createHigh)
+	if createHigh.Run() == nil {
+		return nil
+	}
+	// Fallback to LIMITED task if current user token is not elevated.
+	createLtd := exec.Command("schtasks.exe", "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", autoStartTaskName, "/TR", taskCmd)
+	prepareCore(createLtd)
+	if createLtd.Run() == nil {
+		return nil
+	}
+	// Last-resort fallback to HKCU Run registry key.
+	key, err := openAutoStartKey(syscall.KEY_SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("не удалось настроить автозапуск Windows: %w", err)
+	}
+	defer syscall.RegCloseKey(key)
+	field, _ := syscall.UTF16PtrFromString(autoStartValueName)
+	val := regStringValue(taskCmd)
 	r1, _, _ := setProxyValue.Call(
 		uintptr(key),
 		uintptr(unsafe.Pointer(field)),

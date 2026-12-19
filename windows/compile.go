@@ -101,15 +101,17 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 	}
 	var docs []document
-	for _, module := range s.Modules {
-		if module.Enabled {
-			docs = append(docs, module)
+	if s.Mode == "rules" {
+		for _, module := range s.Modules {
+			if module.Enabled {
+				docs = append(docs, module)
+			}
 		}
-	}
-	for _, doc := range s.Documents {
-		if doc.Name == s.ActiveDoc {
-			docs = append(docs, doc)
-			break
+		for _, doc := range s.Documents {
+			if doc.Name == s.ActiveDoc {
+				docs = append(docs, doc)
+				break
+			}
 		}
 	}
 	var groupLines, routeLines, hostLines, rewriteLines []configLine
@@ -331,48 +333,142 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		added[groupTag] = true
 		outbounds = append(outbounds, settings)
 	}
-	dns := object{"servers": []object{{"type": "local", "tag": "local"}}, "final": "local", "independent_cache": true}
-	if s.DNSStrategy != "" {
-		dns["strategy"] = s.DNSStrategy
-	} else {
-		dns["strategy"] = "prefer_ipv4"
+	strategy := s.DNSStrategy
+	if strategy == "" {
+		strategy = "ipv4_only"
 	}
+	dns := object{
+		"servers":  []object{{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"}},
+		"final":    "dns-direct",
+		"strategy": strategy,
+	}
+	defaultResolver := "dns-direct"
 	resolveWithRules := false
 	if s.Mode == "rules" {
 		var primaryDNS string
-		dns, primaryDNS, resolveWithRules = compileDNS(general, hostLines, &result, s.DNSStrategy)
-		if strings.EqualFold(general["dns-direct-system"], "false") {
+		dns, primaryDNS, resolveWithRules = compileDNS(general, hostLines, &result, strategy)
+		if s.Capture == "tun" {
+			// Avoid local system DNS inside TUN to prevent a routing/DNS loop.
+			if servers, ok := dns["servers"].([]object); ok {
+				for i := range servers {
+					if servers[i]["tag"] == "local" && servers[i]["type"] == "local" {
+						servers[i] = object{"type": "udp", "tag": "local", "server": "8.8.8.8"}
+					}
+				}
+			}
+		}
+		if primaryDNS != "" && primaryDNS != "local" {
+			defaultResolver = primaryDNS
+		} else {
+			defaultResolver = "local"
+		}
+		if strings.EqualFold(general["dns-direct-system"], "false") && primaryDNS != "" {
 			outbounds[0]["domain_resolver"] = primaryDNS
 		}
 	}
+	if (s.Mode == "proxy" || (s.Mode == "rules" && selected != "")) && selected != "" {
+		servers, _ := dns["servers"].([]object)
+		hasRemote := false
+		for _, srv := range servers {
+			if srv["tag"] == "dns-remote" {
+				hasRemote = true
+				break
+			}
+		}
+		if !hasRemote {
+			servers = append(servers, object{"type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy"})
+		}
+		if s.Mode == "proxy" {
+			servers = []object{
+				{"type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy"},
+				{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"},
+			}
+			dns["final"] = "dns-remote"
+			defaultResolver = "dns-direct"
+		} else if !resolveWithRules || general["dns-server"] == "" || strings.EqualFold(strings.TrimSpace(general["dns-server"]), "system") {
+			dns["final"] = "dns-remote"
+			defaultResolver = "local"
+			if s.Capture == "tun" {
+				defaultResolver = "dns-direct"
+				hasDirect := false
+				for _, srv := range servers {
+					if srv["tag"] == "dns-direct" {
+						hasDirect = true
+						break
+					}
+				}
+				if !hasDirect {
+					servers = append(servers, object{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"})
+				}
+			}
+		}
+		dns["servers"] = servers
+	}
 	inbounds := []object{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port, "tcp_fast_open": true}}
-	route := object{"auto_detect_interface": s.Capture == "tun", "default_domain_resolver": "local", "final": "direct"}
-	rules := []object{{"inbound": []string{"tun-in"}, "action": "sniff", "timeout": "300ms"}, {"protocol": "dns", "action": "hijack-dns"}}
+	route := object{"auto_detect_interface": s.Capture == "tun", "default_domain_resolver": defaultResolver, "final": "direct"}
+	rules := []object{
+		{"inbound": []string{"tun-in"}, "action": "sniff", "timeout": "300ms"},
+		{"protocol": "dns", "action": "hijack-dns"},
+		{"ip_is_private": true, "action": "route", "outbound": "direct"},
+	}
+	if dns["strategy"] == "ipv4_only" && (s.Capture == "tun" || s.Mode != "direct") {
+		rules = append(rules, object{"ip_version": 6, "action": "reject"})
+	}
+	if s.Mode != "direct" && selected != "" {
+		rules = append(rules, object{"protocol": "quic", "action": "reject"})
+	}
 	if s.Capture == "tun" {
-		addresses := []string{"172.31.252.1/30", "fdcb:672e:9ad1::1/126"}
-		if general["ipv6"] == "false" && s.Mode == "rules" {
-			addresses = addresses[:1]
+		addresses := []string{"172.31.252.1/30"}
+		if dns["strategy"] != "ipv4_only" && !(general["ipv6"] == "false" && s.Mode == "rules") {
+			addresses = append(addresses, "fdcb:672e:9ad1::1/126")
 		}
 		stack := s.TUNStack
 		if !contains([]string{"mixed", "system", "gvisor"}, stack) {
-			stack = "mixed"
+			stack = "system"
 		}
 		mtu := s.TUNMTU
 		if mtu < 1280 || mtu > 9000 {
 			mtu = 1400
 		}
-		tun := object{"type": "tun", "tag": "tun-in", "address": addresses, "mtu": mtu, "auto_route": true, "strict_route": true, "stack": stack}
+		excludeSet := make(map[string]bool)
+		var excludeRoutes []string
+		addExclude := func(cidr string) {
+			if cidr != "" && !excludeSet[cidr] {
+				excludeSet[cidr] = true
+				excludeRoutes = append(excludeRoutes, cidr)
+			}
+		}
+		for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"} {
+			addExclude(cidr)
+		}
+		for _, p := range s.Profiles {
+			if host, ok := p.Outbound["server"].(string); ok {
+				if addr, err := netip.ParseAddr(strings.TrimSpace(host)); err == nil && addr.Is4() {
+					addExclude(addr.String() + "/32")
+				}
+			}
+		}
 		if exclusions := general["tun-excluded-routes"]; exclusions != "" && s.Mode == "rules" {
-			var routes []string
 			for _, value := range splitOptions(exclusions) {
 				match, err := ruleMatch("IP-CIDR", value)
 				if err != nil {
 					result.RouteIssues = append(result.RouteIssues, "Некорректный адрес tun-excluded-routes")
 					continue
 				}
-				routes = append(routes, match["ip_cidr"].([]string)...)
+				for _, r := range match["ip_cidr"].([]string) {
+					addExclude(r)
+				}
 			}
-			tun["route_exclude_address"] = routes
+		}
+		tun := object{
+			"type":                  "tun",
+			"tag":                   "tun-in",
+			"address":               addresses,
+			"mtu":                   mtu,
+			"auto_route":            true,
+			"strict_route":          true,
+			"stack":                 stack,
+			"route_exclude_address": excludeRoutes,
 		}
 		inbounds = append(inbounds, tun)
 	}
@@ -408,6 +504,41 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		remoteNames := strings.EqualFold(general["use-local-host-item-for-proxy"], "false")
 		dnsStrategy, _ := dns["strategy"].(string)
 		configRules, sets, issues, ruleWarnings := compileRules(routeLines, policy, &result.HTTP, remoteNames, resolveWithRules, dnsStrategy)
+		if dns["final"] == "dns-remote" {
+			var directDomains, directSuffixes, directKeywords []string
+			for _, r := range configRules {
+				if r["action"] != "route" || r["outbound"] != "direct" {
+					continue
+				}
+				if v, ok := r["domain"].([]string); ok {
+					directDomains = append(directDomains, v...)
+				}
+				if v, ok := r["domain_suffix"].([]string); ok {
+					directSuffixes = append(directSuffixes, v...)
+				}
+				if v, ok := r["domain_keyword"].([]string); ok {
+					directKeywords = append(directKeywords, v...)
+				}
+			}
+			directTarget := defaultResolver
+			if directTarget == "" {
+				directTarget = "dns-direct"
+			}
+			var extraDNS []object
+			if len(directDomains) > 0 {
+				extraDNS = append(extraDNS, object{"domain": directDomains, "action": "route", "server": directTarget})
+			}
+			if len(directSuffixes) > 0 {
+				extraDNS = append(extraDNS, object{"domain_suffix": directSuffixes, "action": "route", "server": directTarget})
+			}
+			if len(directKeywords) > 0 {
+				extraDNS = append(extraDNS, object{"domain_keyword": directKeywords, "action": "route", "server": directTarget})
+			}
+			if len(extraDNS) > 0 {
+				existing, _ := dns["rules"].([]object)
+				dns["rules"] = append(existing, extraDNS...)
+			}
+		}
 		if s.Capture == "tun" && remoteNames {
 			useRemoteTUNNames(dns, configRules, !strings.EqualFold(general["ipv6"], "false"))
 		}
@@ -416,11 +547,8 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		result.RouteIssues = append(result.RouteIssues, issues...)
 		result.Warnings = append(result.Warnings, ruleWarnings...)
 	}
-	if !s.DisableHTTPProxy && (s.Mode == "rules" || strings.EqualFold(general["always-reject-url-rewrite"], "true")) {
+	if !s.DisableHTTPProxy && s.Mode == "rules" {
 		for _, line := range rewriteLines {
-			if s.Mode != "rules" && !strings.HasSuffix(strings.ToLower(line.Text), " reject") {
-				continue
-			}
 			if err := result.HTTP.addRewrite(line.Text); err != nil {
 				result.RouteIssues = append(result.RouteIssues, fmt.Sprintf("URL Rewrite, строка %d: %s", line.Number, err))
 			}
@@ -455,7 +583,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		route["find_process"] = true
 	}
 	route["rules"] = rules
-	logLevel := "info"
+	logLevel := "warn"
 	if s.DebugLog {
 		logLevel = "debug"
 	}
@@ -475,14 +603,22 @@ func compile(s state, port, apiPort int, secret string) compiled {
 
 func tuneOutbound(outbound object) {
 	kind, _ := outbound["type"].(string)
-	if kind != "http" && kind != "socks" {
+	if !contains([]string{"http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive"}, kind) {
 		return
 	}
-	if _, exists := outbound["tcp_fast_open"]; !exists {
-		outbound["tcp_fast_open"] = true
+	if kind == "http" || kind == "socks" {
+		if _, exists := outbound["tcp_fast_open"]; !exists {
+			outbound["tcp_fast_open"] = true
+		}
 	}
 	if _, exists := outbound["connect_timeout"]; !exists {
 		outbound["connect_timeout"] = "5s"
+	}
+	if _, exists := outbound["tcp_keep_alive"]; !exists {
+		outbound["tcp_keep_alive"] = "30s"
+	}
+	if _, exists := outbound["tcp_keep_alive_interval"]; !exists {
+		outbound["tcp_keep_alive_interval"] = "15s"
 	}
 }
 

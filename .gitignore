@@ -26,3 +26,14 @@ android/.idea/
 Thumbs.db
 windows/dist/
 windows/bundledata/
+
+# Graphify heavy artifacts & cache (keep GRAPH_REPORT.md / graph.json if desired, ignore HTML & cache)
+graphify-out/graph.html
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/manifest.json
+
+# Local third-party plugins & junctions
+.gemini/plugins/
+.agents/plugins/
+.agents/skills/

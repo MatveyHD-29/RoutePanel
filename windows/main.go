@@ -32,16 +32,27 @@ var embedded embed.FS
 const maxInput = 8 << 20
 
 type application struct {
-	mu        sync.Mutex
-	state     state
-	core      *engine
-	proxyPort int
-	dir       string
-	binary    string
-	uiDir     string
-	base      string
-	token     string
-	closing   chan struct{}
+	mu            sync.Mutex
+	state         state
+	core          *engine
+	proxyPort     int
+	dir           string
+	binary        string
+	uiDir         string
+	base          string
+	token         string
+	closing       chan struct{}
+	connStatus    string
+	connError     string
+	connectCancel context.CancelFunc
+}
+
+func (app *application) setConnStatus(status, errMsg string) {
+	app.connStatus = status
+	app.connError = errMsg
+	if activeNativeUI != nil {
+		activeNativeUI.setStatus(status)
+	}
 }
 
 func main() {
@@ -56,6 +67,7 @@ func main() {
 	addressFile := flag.String("address-file", "", "write local application URL to this file")
 	checkOnly := flag.Bool("import-only", false, "save imported files and exit")
 	recoverProxy := flag.Bool("recover-proxy", false, "restore Windows system proxy after an unexpected shutdown and exit")
+	minimized := flag.Bool("minimized", false, "start minimized to the system tray")
 	flag.Parse()
 	explicitCore := *core != ""
 
@@ -101,7 +113,7 @@ func main() {
 	if bundledCore != "" && !explicitCore {
 		*core = bundledCore
 	}
-	app := &application{dir: *data, binary: *core, uiDir: *uiDir, token: randomID(), closing: make(chan struct{}, 1)}
+	app := &application{dir: *data, binary: *core, uiDir: *uiDir, token: randomID(), closing: make(chan struct{}, 1), connStatus: "disconnected"}
 	if err := app.load(); err != nil {
 		log.Fatal(err)
 	}
@@ -185,7 +197,7 @@ func main() {
 				activeNativeUI.terminate()
 			}
 		}()
-		if !runNativeWindow(app, address, app.state.WindowWidth, app.state.WindowHeight, app.state.Theme == "dark") {
+		if !runNativeWindow(app, address, app.state.WindowWidth, app.state.WindowHeight, app.state.Theme == "dark", *minimized) {
 			// Fallback if WebView2 Runtime is missing on an older machine
 			if err := openWindow(address, *data, app.state.WindowWidth, app.state.WindowHeight); err != nil {
 				log.Print(err)

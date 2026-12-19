@@ -17,6 +17,15 @@ import java.time.Instant
 
 class AppRepository(private val context: Context) {
 
+    companion object {
+        @Volatile private var instance: AppRepository? = null
+        fun getInstance(context: Context): AppRepository {
+            return instance ?: synchronized(this) {
+                instance ?: AppRepository(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+
     private val stateFile = File(context.filesDir, "state.json")
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppState> = _state.asStateFlow()

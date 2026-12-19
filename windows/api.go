@@ -89,15 +89,34 @@ func (app *application) getState(w http.ResponseWriter, _ *http.Request) {
 func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 	app.mu.Lock()
 	e := app.core
+	status := app.connStatus
+	statusErr := app.connError
+	if status == "" {
+		if e != nil {
+			status = "connected"
+		} else {
+			status = "disconnected"
+		}
+	}
 	app.mu.Unlock()
 	if e == nil {
-		respond(w, 200, object{"running": false})
+		respond(w, 200, object{"running": false, "status": status, "statusError": statusErr})
 		return
 	}
 	var connections object
 	select {
 	case <-e.done:
-		respond(w, 200, object{"running": false, "logs": e.snapshot(), "ended": true})
+		app.mu.Lock()
+		if app.core == e {
+			app.core = nil
+			if app.connStatus != "disconnected" {
+				app.setConnStatus("error", "Ядро неожиданно остановилось")
+			}
+		}
+		status = app.connStatus
+		statusErr = app.connError
+		app.mu.Unlock()
+		respond(w, 200, object{"running": false, "status": status, "statusError": statusErr, "logs": e.snapshot(), "ended": true})
 		return
 	default:
 	}
@@ -106,8 +125,25 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 	full := view == ""
 
 	err := e.call(r.Context(), "/connections", &connections)
-	if err == nil && e.recorder != nil {
-		e.recorder.observeConnections(connections, e.routeLabels)
+	if err == nil {
+		e.apiFailures.Store(0)
+		if e.recorder != nil {
+			e.recorder.observeConnections(connections, e.routeLabels)
+		}
+	} else {
+		fails := e.apiFailures.Add(1)
+		if fails >= 3 && !e.running() {
+			app.mu.Lock()
+			if app.core == e {
+				app.core = nil
+				app.setConnStatus("error", "Ядро перестало отвечать")
+			}
+			status = app.connStatus
+			statusErr = app.connError
+			app.mu.Unlock()
+			respond(w, 200, object{"running": false, "status": status, "statusError": statusErr, "logs": e.snapshot(), "ended": true, "connectionError": true})
+			return
+		}
 	}
 	active := make(map[string]string)
 	if full || len(e.groups) > 0 || view == "routing" {
@@ -154,7 +190,7 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond(w, 200, object{
-		"running": true, "port": e.port, "logs": logsPayload,
+		"running": true, "status": "connected", "statusError": "", "port": e.port, "logs": logsPayload,
 		"connections": connPayload, "connectionError": err != nil, "startedAt": e.startedAt, "capture": e.capture, "routeLabels": e.routeLabels,
 		"downBps": e.downBps.Load(), "upBps": e.upBps.Load(), "downTotal": downTotal, "upTotal": upTotal,
 		"groups": e.groups, "activeMembers": active, "recordedDomains": recorded, "recordStartedAt": recordStarted,
@@ -280,6 +316,68 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, object{"delay": delay, "mode": "tcp"})
+		return
+	}
+	if input.Action == "connect" {
+		app.mu.Lock()
+		if app.connectCancel != nil {
+			app.connectCancel()
+			app.connectCancel = nil
+		}
+		if app.core != nil {
+			old := app.core
+			app.core = nil
+			go old.stop()
+		}
+		cfgState := app.state
+		connCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		app.connectCancel = cancel
+		app.setConnStatus("connecting", "")
+		app.mu.Unlock()
+
+		go func() {
+			e, err := app.startEngine(connCtx, cfgState)
+			app.mu.Lock()
+			if connCtx.Err() == context.Canceled {
+				app.mu.Unlock()
+				cancel()
+				if e != nil {
+					e.stop()
+				}
+				return
+			}
+			app.connectCancel = nil
+			if err != nil {
+				app.setConnStatus("error", err.Error())
+				app.mu.Unlock()
+				cancel()
+				return
+			}
+			app.core, app.proxyPort = e, e.port
+			app.setConnStatus("connected", "")
+			app.mu.Unlock()
+			cancel()
+
+			app.watchEngine(e)
+		}()
+
+		respond(w, 200, object{"status": "connecting"})
+		return
+	}
+	if input.Action == "disconnect" {
+		app.mu.Lock()
+		if app.connectCancel != nil {
+			app.connectCancel()
+			app.connectCancel = nil
+		}
+		old := app.core
+		app.core = nil
+		app.setConnStatus("disconnected", "")
+		app.mu.Unlock()
+		if old != nil {
+			old.stop()
+		}
+		respond(w, 200, object{"status": "disconnected"})
 		return
 	}
 	app.mu.Lock()
@@ -440,6 +538,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 	case "disconnect":
 		if app.core != nil {
 			app.core.stop()
+			app.core = nil
 		}
 		return out, nil
 	case "quit":
@@ -455,11 +554,21 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, fmt.Errorf("неизвестный режим захвата")
 		}
 		app.state.Capture = input.Value
+		if err := app.save(); err != nil {
+			return nil, err
+		}
+		out["reloaded"] = app.reloadIfRunning(r.Context()) == nil
+		return out, nil
 	case "mode":
 		if !contains([]string{"direct", "proxy", "rules"}, input.Value) {
 			return nil, fmt.Errorf("неизвестный режим маршрутизации")
 		}
 		app.state.Mode = input.Value
+		if err := app.save(); err != nil {
+			return nil, err
+		}
+		out["reloaded"] = app.reloadIfRunning(r.Context()) == nil
+		return out, nil
 	case "window-size":
 		if input.Width >= 640 && input.Width <= 3840 && input.Height >= 480 && input.Height <= 2160 {
 			if app.state.WindowWidth == input.Width && app.state.WindowHeight == input.Height {
@@ -750,6 +859,20 @@ func (app *application) ensureActiveConfig() (*document, error) {
 	return &app.state.Documents[index], nil
 }
 
+func (app *application) watchEngine(eng *engine) {
+	go func() {
+		<-eng.done
+		app.mu.Lock()
+		if app.core == eng {
+			app.core = nil
+			if app.connStatus != "disconnected" {
+				app.setConnStatus("error", "Ядро неожиданно остановилось")
+			}
+		}
+		app.mu.Unlock()
+	}()
+}
+
 func (app *application) reloadIfRunning(ctx context.Context) error {
 	if app.core == nil || !app.core.running() {
 		return nil
@@ -759,12 +882,15 @@ func (app *application) reloadIfRunning(ctx context.Context) error {
 	app.core = nil
 	e, err := app.startEngine(ctx, app.state)
 	if err != nil {
+		app.setConnStatus("error", err.Error())
 		return err
 	}
 	if oldRecorder != nil {
 		e.recorder = oldRecorder
 	}
 	app.core, app.proxyPort = e, e.port
+	app.setConnStatus("connected", "")
+	app.watchEngine(e)
 	return nil
 }
 

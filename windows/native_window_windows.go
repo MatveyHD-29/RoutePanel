@@ -42,6 +42,8 @@ const (
 
 	wmSetIcon      = 0x0080
 	wmDestroy      = 0x0002
+	wmSize         = 0x0005
+	sizeMinimized  = 1
 	wmCommand      = 0x0111
 	wmAppTray      = 0x8001
 	wmLButtonUp    = 0x0202
@@ -54,6 +56,7 @@ const (
 	dwmwaUseImmersiveDarkMode = 20
 
 	nimAdd    = 0x00000000
+	nimModify = 0x00000001
 	nimDelete = 0x00000002
 	nifMsg    = 0x00000001
 	nifIcon   = 0x00000002
@@ -96,6 +99,7 @@ type nativeUI struct {
 	origWndProc uintptr
 	trayHwnd    uintptr
 	hIcon       uintptr
+	statusIcons *statusIconSet
 	app         *application
 	forceQuit   atomic.Bool
 }
@@ -113,12 +117,63 @@ func setNativeTitlebarDark(hwnd uintptr, dark bool) {
 	dwmSetWindowAttribute.Call(hwnd, dwmwaUseImmersiveDarkMode, uintptr(unsafe.Pointer(&val)), unsafe.Sizeof(val))
 }
 
+func (ui *nativeUI) setStatus(status string) {
+	if ui == nil || ui.wv == nil {
+		return
+	}
+	pair, ok := ui.statusIcons.get(status)
+	if !ok {
+		return
+	}
+	tipText := "RoutePanel"
+	switch status {
+	case "connecting":
+		tipText = "RoutePanel — Подключение…"
+	case "connected":
+		tipText = "RoutePanel — Подключено"
+	case "error":
+		tipText = "RoutePanel — Ошибка"
+	}
+	ui.wv.Dispatch(func() {
+		if pair.big != 0 {
+			sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, pair.big)
+		}
+		if pair.small != 0 {
+			sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, pair.small)
+		}
+		if ui.trayHwnd != 0 && pair.small != 0 {
+			var nid notifyIconDataW
+			nid.CbSize = uint32(unsafe.Sizeof(nid))
+			nid.HWnd = ui.trayHwnd
+			nid.UID = 1
+			nid.UFlags = nifIcon | nifTip
+			nid.HIcon = pair.small
+			tip, _ := syscall.UTF16FromString(tipText)
+			copy(nid.SzTip[:], tip)
+			shellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+		}
+	})
+}
+
 func (ui *nativeUI) setTheme(dark bool) {
 	if ui == nil || ui.wv == nil {
 		return
 	}
 	ui.wv.Dispatch(func() {
 		setNativeTitlebarDark(ui.hwnd, dark)
+	})
+}
+
+func (ui *nativeUI) setHidden(hidden bool) {
+	if ui == nil || ui.wv == nil {
+		return
+	}
+	js := "window.__rpWindowHidden=false;document.dispatchEvent(new Event('rp-visibility'));"
+	if hidden {
+		js = "window.__rpWindowHidden=true;document.dispatchEvent(new Event('rp-visibility'));"
+	}
+	ui.wv.Dispatch(func() {
+		ui.wv.Eval(js)
 	})
 }
 
@@ -130,6 +185,7 @@ func (ui *nativeUI) show() {
 		showWindowProc.Call(ui.hwnd, swShow)
 		showWindowProc.Call(ui.hwnd, swRestore)
 		setForegroundWindow.Call(ui.hwnd)
+		ui.wv.Eval("window.__rpWindowHidden=false;document.dispatchEvent(new Event('rp-visibility'));")
 	})
 }
 
@@ -150,6 +206,13 @@ func (ui *nativeUI) terminate() {
 
 func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	ui := activeNativeUI
+	if ui != nil && msg == wmSize {
+		if wParam == sizeMinimized {
+			ui.setHidden(true)
+		} else if wParam == 0 || wParam == 2 {
+			ui.setHidden(false)
+		}
+	}
 	if ui != nil && msg == wmClose && !ui.forceQuit.Load() {
 		ui.app.mu.Lock()
 		running := ui.app.core != nil
@@ -157,6 +220,7 @@ func mainWindowSubclassProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) ui
 		if running {
 			// Hide to system tray while VPN is connected
 			showWindowProc.Call(hwnd, swHide)
+			ui.setHidden(true)
 			return 0
 		}
 	}
@@ -271,9 +335,13 @@ func (ui *nativeUI) removeTray() {
 		destroyIconProc.Call(ui.hIcon)
 		ui.hIcon = 0
 	}
+	if ui.statusIcons != nil {
+		ui.statusIcons.destroy()
+		ui.statusIcons = nil
+	}
 }
 
-func runNativeWindow(app *application, address string, width, height int, dark bool) bool {
+func runNativeWindow(app *application, address string, width, height int, dark bool, startHidden bool) bool {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -303,8 +371,17 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	ui := &nativeUI{wv: wv, hwnd: hwnd, app: app}
 	activeNativeUI = ui
 
-	// Apply native app icon from RoutePanel.exe resources
-	if exe, err := os.Executable(); err == nil {
+	// Apply native status icon set (base + yellow/green/red corner badges)
+	ui.statusIcons = loadStatusIconSet()
+	if pair, ok := ui.statusIcons.get("disconnected"); ok {
+		if pair.big != 0 {
+			sendMessageW.Call(hwnd, wmSetIcon, iconBig, pair.big)
+		}
+		if pair.small != 0 {
+			sendMessageW.Call(hwnd, wmSetIcon, iconSmall, pair.small)
+			ui.hIcon = pair.small
+		}
+	} else if exe, err := os.Executable(); err == nil {
 		if exePtr, err := syscall.UTF16PtrFromString(exe); err == nil {
 			hInst, _, _ := getModuleHandleW.Call(0)
 			if ico, _, _ := extractIconW.Call(hInst, uintptr(unsafe.Pointer(exePtr)), 0); ico > 1 {
@@ -326,6 +403,10 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 
 	// Create native system tray icon
 	ui.setupTray()
+	if pair, ok := ui.statusIcons.get("disconnected"); ok && pair.small != 0 {
+		// Avoid double-destroying icon owned by statusIcons
+		ui.hIcon = 0
+	}
 
 	// Disable right-click browser menu on non-input elements & prevent browser zoom shortcuts
 	wv.Init(`
@@ -336,6 +417,10 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	`)
 
 	wv.Navigate(address)
+	if startHidden {
+		showWindowProc.Call(hwnd, swHide)
+		ui.setHidden(true)
+	}
 	wv.Run()
 
 	ui.removeTray()

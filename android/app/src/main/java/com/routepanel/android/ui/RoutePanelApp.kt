@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.AltRoute
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +29,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,9 +60,9 @@ fun RoutePanelApp(
     val geoMap by repository.geo.collectAsState()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var tab by remember { mutableIntStateOf(0) }
-    var routingSubTab by remember { mutableIntStateOf(0) }
-    var logsSubTab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var routingSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var logsSubTab by rememberSaveable { mutableIntStateOf(0) }
     val p = rpPalette(state.theme == "dark")
 
     BackHandler(enabled = tab != 0) {
@@ -151,18 +155,40 @@ fun RoutePanelApp(
         }
     }
 
-    LaunchedEffect(runtime.connected, state.activeProfileId) {
-        if (!runtime.connected) return@LaunchedEffect
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(runtime.connected, state.activeProfileId, isResumed) {
+        if (!runtime.connected || !isResumed) return@LaunchedEffect
         while (true) {
             val active = repository.state.value.profiles.find { it.id == repository.state.value.activeProfileId }
                 ?: repository.state.value.profiles.firstOrNull()
             if (active != null) repository.pingProfile(active)
-            delay(15_000L)
+            delay(30_000L)
         }
     }
 
     RoutePanelTheme(darkTheme = p.isDark) {
-        Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 600.dp
+        val navItems = listOf(
+            Triple("Главная", Icons.Outlined.Public, 0),
+            Triple("Серверы", Icons.Outlined.Dns, 1),
+            Triple("Правила", Icons.AutoMirrored.Outlined.AltRoute, 2),
+            Triple("Логи", Icons.Outlined.Terminal, 3),
+            Triple("Настройки", Icons.Outlined.Settings, 4)
+        )
         Scaffold(
             containerColor = p.page,
             topBar = {
@@ -199,39 +225,34 @@ fun RoutePanelApp(
                 }
             },
             bottomBar = {
-                Column(Modifier.fillMaxWidth().background(p.cream).navigationBarsPadding()) {
-                    HorizontalDivider(color = p.line, thickness = 1.dp)
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceAround
-                    ) {
-                        val navItems = listOf(
-                            Triple("Главная", Icons.Outlined.Public, 0),
-                            Triple("Серверы", Icons.Outlined.Dns, 1),
-                            Triple("Правила", Icons.AutoMirrored.Outlined.AltRoute, 2),
-                            Triple("Логи", Icons.Outlined.Terminal, 3),
-                            Triple("Настройки", Icons.Outlined.Settings, 4)
-                        )
-                        navItems.forEach { (label, icon, idx) ->
-                            val active = tab == idx
-                            Surface(
-                                onClick = { tab = idx },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (active) p.page else Color.Transparent,
-                                border = if (active) BorderStroke(1.dp, p.line) else null
-                            ) {
-                                Column(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                if (!isWide) {
+                    Column(Modifier.fillMaxWidth().background(p.cream).navigationBarsPadding()) {
+                        HorizontalDivider(color = p.line, thickness = 1.dp)
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceAround
+                        ) {
+                            navItems.forEach { (label, icon, idx) ->
+                                val active = tab == idx
+                                Surface(
+                                    onClick = { tab = idx },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (active) p.page else Color.Transparent,
+                                    border = if (active) BorderStroke(1.dp, p.line) else null
                                 ) {
-                                    Icon(icon, label, Modifier.size(20.dp), tint = if (active) p.ink else p.muted)
-                                    Text(
-                                        label,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (active) p.ink else p.muted
-                                    )
+                                    Column(
+                                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(icon, label, Modifier.size(20.dp), tint = if (active) p.ink else p.muted)
+                                        Text(
+                                            label,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) p.ink else p.muted
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -239,31 +260,71 @@ fun RoutePanelApp(
                 }
             }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
-                when (tab) {
-                    0 -> HomeScreen(
-                        p = p,
-                        state = state,
-                        runtime = runtime,
-                        geoMap = geoMap,
-                        pings = pings,
-                        repository = repository,
-                        onToggleConnect = {
-                            if (runtime.connected || runtime.connecting) {
-                                onRequestDisconnect()
-                            } else if (state.profiles.isEmpty() && state.mode != "direct") {
-                                scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
-                            } else {
-                                onRequestConnect()
+            Row(Modifier.fillMaxSize().padding(padding)) {
+                if (isWide) {
+                    Row(Modifier.fillMaxHeight().background(p.cream).navigationBarsPadding()) {
+                        Column(
+                            Modifier.width(84.dp).fillMaxHeight().padding(vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            navItems.forEach { (label, icon, idx) ->
+                                val active = tab == idx
+                                Surface(
+                                    onClick = { tab = idx },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (active) p.page else Color.Transparent,
+                                    border = if (active) BorderStroke(1.dp, p.line) else null,
+                                    modifier = Modifier.width(68.dp)
+                                ) {
+                                    Column(
+                                        Modifier.padding(vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(icon, label, Modifier.size(21.dp), tint = if (active) p.ink else p.muted)
+                                        Text(
+                                            label,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) p.ink else p.muted
+                                        )
+                                    }
+                                }
                             }
-                        },
-                        onSelectMode = { m ->
-                            val changed = state.mode != m
-                            repository.update { it.copy(mode = m) }
-                            if (changed && runtime.connected) onRequestConnect()
-                        },
-                        onOpenServers = { tab = 1 }
-                    )
+                        }
+                        Box(Modifier.width(1.dp).fillMaxHeight().background(p.line))
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    val pageMod = if (isWide && tab != 0) Modifier.widthIn(max = 780.dp).fillMaxSize() else Modifier.fillMaxSize()
+                    Box(pageMod) {
+                        when (tab) {
+                            0 -> HomeScreen(
+                                p = p,
+                                state = state,
+                                runtime = runtime,
+                                geoMap = geoMap,
+                                pings = pings,
+                                isWide = isWide,
+                                repository = repository,
+                                onToggleConnect = {
+                                    if (runtime.connected || runtime.connecting) {
+                                        onRequestDisconnect()
+                                    } else if (state.profiles.isEmpty() && state.mode != "direct") {
+                                        scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
+                                    } else {
+                                        onRequestConnect()
+                                    }
+                                },
+                                onSelectMode = { m ->
+                                    val changed = state.mode != m
+                                    repository.update { it.copy(mode = m) }
+                                    if (changed && runtime.connected) onRequestConnect()
+                                },
+                                onOpenServers = { tab = 1 }
+                            )
                     1 -> ServersScreen(
                         p = p,
                         state = state,
@@ -312,6 +373,8 @@ fun RoutePanelApp(
                         onChangeLauncherIcon = onChangeLauncherIcon,
                         onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                     )
+                        }
+                    }
                 }
             }
         }
@@ -366,6 +429,7 @@ private fun HomeScreen(
     runtime: RuntimeState,
     geoMap: Map<String, AppRepository.GeoInfo>,
     pings: Map<String, String>,
+    isWide: Boolean,
     repository: AppRepository,
     onToggleConnect: () -> Unit,
     onSelectMode: (String) -> Unit,
@@ -420,22 +484,30 @@ private fun HomeScreen(
             }
         }
     }
+    val homeLifecycleOwner = LocalLifecycleOwner.current
+    var homeResumed by remember { mutableStateOf(homeLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(homeLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> homeResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> homeResumed = false
+                else -> Unit
+            }
+        }
+        homeLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { homeLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(runtime.connected) {
-        while (runtime.connected) {
+    LaunchedEffect(runtime.connected, homeResumed) {
+        if (!runtime.connected || !homeResumed) return@LaunchedEffect
+        while (true) {
             nowMs = System.currentTimeMillis()
             delay(1000)
         }
     }
 
-    // Ultra-clean, airy zero-scroll Home screen with mobile circular power button
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Real Natural Earth 110m 3D Globe with country highlight + idle nodes + multi-server arcs
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+    val globeBlock: @Composable (Modifier) -> Unit = { mod ->
+        Box(mod, contentAlignment = Alignment.Center) {
             RealWorldGlobe(
                 connected = runtime.connected,
                 dark = p.isDark,
@@ -448,105 +520,135 @@ private fun HomeScreen(
                 modifier = Modifier.fillMaxSize()
             )
         }
+    }
 
-        // Single sleek server selector pill
-        Surface(
-            onClick = onOpenServers,
-            shape = RoundedCornerShape(30.dp),
-            color = p.panel,
-            border = BorderStroke(1.dp, p.line)
+    val controlsBlock: @Composable (Modifier) -> Unit = { mod ->
+        Column(
+            modifier = mod,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
         ) {
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    Modifier.size(8.dp).clip(CircleShape)
-                        .background(if (runtime.connected) p.accent else p.muted.copy(alpha = 0.45f))
-                )
-                Text(
-                    active?.name ?: "Выберите сервер",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = p.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (active != null) {
-                    Text(active.shortProto, fontSize = 11.sp, color = p.muted, fontWeight = FontWeight.Medium)
-                }
-                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = p.muted)
-            }
-        }
-
-        // Tactile circular mobile power button with subtle halo ring
-        Box(contentAlignment = Alignment.Center) {
-            if (runtime.connected || runtime.connecting) {
-                Box(
-                    Modifier.size(86.dp).clip(CircleShape)
-                        .background(p.accent.copy(alpha = if (runtime.connected) 0.16f else 0.10f))
-                )
-            }
+            // Single sleek server selector pill
             Surface(
-                onClick = onToggleConnect,
-                shape = CircleShape,
-                color = if (runtime.connected) p.accent else if (runtime.connecting) p.accent.copy(alpha = 0.65f) else p.controlBg,
-                border = BorderStroke(1.5.dp, if (runtime.connected) p.accent else p.lineStrong),
-                modifier = Modifier.size(70.dp)
+                onClick = onOpenServers,
+                shape = RoundedCornerShape(30.dp),
+                color = p.panel,
+                border = BorderStroke(1.dp, p.line)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Outlined.PowerSettingsNew,
-                        contentDescription = "Питание",
-                        modifier = Modifier.size(30.dp),
-                        tint = if (runtime.connected || runtime.connecting) Color.White else p.controlFg
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        Modifier.size(8.dp).clip(CircleShape)
+                            .background(if (runtime.connected) p.accent else p.muted.copy(alpha = 0.45f))
+                    )
+                    Text(
+                        active?.name ?: "Выберите сервер",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (active != null) {
+                        Text(active.shortProto, fontSize = 11.sp, color = p.muted, fontWeight = FontWeight.Medium)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = p.muted)
+                }
+            }
+
+            // Tactile circular mobile power button with subtle halo ring
+            Box(contentAlignment = Alignment.Center) {
+                if (runtime.connected || runtime.connecting) {
+                    Box(
+                        Modifier.size(86.dp).clip(CircleShape)
+                            .background(p.accent.copy(alpha = if (runtime.connected) 0.16f else 0.10f))
                     )
                 }
-            }
-        }
-
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                when {
-                    runtime.connected -> "Подключено"
-                    runtime.connecting -> "Подключение…"
-                    else -> "Отключено"
-                },
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (runtime.connected) p.accent else p.ink
-            )
-            val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
-            val activePingStr = if (runtime.connected && active != null) pings[active.id]?.takeIf { it.isNotBlank() && it != "…" } else null
-            Text(
-                buildString {
-                    append(sess)
-                    if (activePingStr != null) append("  ·  ").append(activePingStr)
-                    append("  ·  ↓ ").append(formatSpeedMbps(runtime.downMbps))
-                    append("  ·  ↑ ").append(formatSpeedMbps(runtime.upMbps))
-                },
-                fontSize = 11.sp,
-                color = p.muted
-            )
-        }
-
-        // Compact routing mode bar right on Home (zero scroll)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("rules" to "По правилам", "proxy" to "Всё через VPN", "direct" to "Напрямую").forEach { (key, title) ->
-                val sel = state.mode == key
                 Surface(
-                    onClick = { onSelectMode(key) },
-                    shape = RoundedCornerShape(30.dp),
-                    color = if (sel) p.controlBg else p.panel,
-                    border = BorderStroke(1.dp, if (sel) p.controlBg else p.line),
-                    modifier = Modifier.weight(1f)
+                    onClick = onToggleConnect,
+                    shape = CircleShape,
+                    color = if (runtime.connected) p.accent else if (runtime.connecting) p.accent.copy(alpha = 0.65f) else p.controlBg,
+                    border = BorderStroke(1.5.dp, if (runtime.connected) p.accent else p.lineStrong),
+                    modifier = Modifier.size(70.dp)
                 ) {
-                    Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                        Text(title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (sel) p.controlFg else p.muted, maxLines = 1)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.PowerSettingsNew,
+                            contentDescription = "Питание",
+                            modifier = Modifier.size(30.dp),
+                            tint = if (runtime.connected || runtime.connecting) Color.White else p.controlFg
+                        )
                     }
                 }
             }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    when {
+                        runtime.connected -> "Подключено"
+                        runtime.connecting -> "Подключение…"
+                        else -> "Отключено"
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (runtime.connected) p.accent else p.ink
+                )
+                val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
+                val activePingStr = if (runtime.connected && active != null) pings[active.id]?.takeIf { it.isNotBlank() && it != "…" } else null
+                Text(
+                    buildString {
+                        append(sess)
+                        if (activePingStr != null) append("  ·  ").append(activePingStr)
+                        append("  ·  ↓ ").append(formatSpeedMbps(runtime.downMbps))
+                        append("  ·  ↑ ").append(formatSpeedMbps(runtime.upMbps))
+                    },
+                    fontSize = 11.sp,
+                    color = p.muted
+                )
+            }
+
+            // Compact routing mode bar right on Home (zero scroll)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("rules" to "По правилам", "proxy" to "Всё через VPN", "direct" to "Напрямую").forEach { (key, title) ->
+                    val sel = state.mode == key
+                    Surface(
+                        onClick = { onSelectMode(key) },
+                        shape = RoundedCornerShape(30.dp),
+                        color = if (sel) p.controlBg else p.panel,
+                        border = BorderStroke(1.dp, if (sel) p.controlBg else p.line),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                            Text(title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (sel) p.controlFg else p.muted, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (isWide) {
+        // Two-pane balanced layout for unfolded Fold / tablet screens
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            globeBlock(Modifier.weight(1f).fillMaxHeight())
+            controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
+        }
+    } else {
+        // Compact folded phone: zero-scroll vertical layout
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            globeBlock(Modifier.fillMaxWidth().weight(1f))
+            controlsBlock(Modifier.fillMaxWidth())
         }
     }
 }

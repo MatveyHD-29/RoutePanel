@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        repository = AppRepository(applicationContext)
+        repository = AppRepository.getInstance(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -56,6 +56,16 @@ class MainActivity : ComponentActivity() {
                 onChangeLauncherIcon = { key -> switchLauncherIcon(applicationContext, key) }
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        RoutePanelVpnService.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        RoutePanelVpnService.setUiVisible(false)
+        super.onStop()
     }
 
     private fun requestVpnStart() {

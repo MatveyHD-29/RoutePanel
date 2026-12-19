@@ -1002,13 +1002,37 @@ function formatCoords(lat, lon) {
 }
 
 async function toggleConnection() {
-  const running = Boolean(current.running);
+  const status = current.status || (current.running ? "connected" : "disconnected");
+  const isBusyOrOn = status === "connected" || status === "connecting" || Boolean(current.running);
   const broken = model.settings?.mode === "rules" && Boolean(model.issues?.length);
-  if (!running && broken) {
+  if (!isBusyOrOn && broken) {
     notify("Не удалось подключиться: " + model.issues[0], true);
     return;
   }
-  await run({action: running ? "disconnect" : "connect"}, running ? "Клиент отключён" : "Клиент подключён");
+  if (isBusyOrOn) {
+    try {
+      await api("/api/action", {action: "disconnect"});
+      current = {...current, running: false, status: "disconnected", statusError: ""};
+      syncShell();
+      notify("Клиент отключён");
+      renderRightSidebar();
+      render();
+    } catch (err) {
+      notify(err.message, true);
+    }
+    return;
+  }
+  current = {...current, running: false, status: "connecting", statusError: ""};
+  syncShell();
+  try {
+    await api("/api/action", {action: "connect"});
+    // Poll quickly while connecting so UI/spinner react instantly
+    setTimeout(pollRuntime, 250);
+  } catch (err) {
+    current = {...current, running: false, status: "error", statusError: err.message};
+    syncShell();
+    notify(err.message, true);
+  }
 }
 
 function buildGlobePayload(active, running) {
@@ -1086,13 +1110,22 @@ function buildGlobePayload(active, running) {
 function syncShell() {
   const s = model.settings || {};
   const running = Boolean(current.running);
+  const status = current.status || (running ? "connected" : "disconnected");
   const active = activeProfileObj();
   const powerBtn = $("power-toggle");
   if (powerBtn) {
-    powerBtn.classList.toggle("disconnected", !running);
-    powerBtn.setAttribute("aria-pressed", String(running));
-    $("power-text").textContent = running ? "ПОДКЛЮЧЕНО" : "ОТКЛЮЧЕНО";
-    $("session-timer").textContent = running ? formatDuration(current.startedAt) : "00:00:00";
+    powerBtn.classList.toggle("disconnected", status === "disconnected" || status === "error");
+    powerBtn.classList.toggle("connecting", status === "connecting");
+    powerBtn.classList.toggle("error", status === "error");
+    powerBtn.setAttribute("aria-pressed", String(status === "connected"));
+    const labelMap = {
+      connected: "ПОДКЛЮЧЕНО",
+      connecting: "ПОДКЛЮЧЕНИЕ…",
+      error: "ОШИБКА",
+      disconnected: "ОТКЛЮЧЕНО"
+    };
+    $("power-text").textContent = labelMap[status] || "ОТКЛЮЧЕНО";
+    $("session-timer").textContent = status === "connected" ? formatDuration(current.startedAt) : "00:00:00";
     $("active-ip").textContent = active?.outbound?.server || "—";
     const proto = active?.outbound?.type ? (active.outbound.type === "socks" ? "SOCKS5" : active.outbound.type.toUpperCase()) : "—";
     $("active-proto").textContent = proto;
@@ -2781,7 +2814,9 @@ function render() {
 async function pollRuntime() {
   try {
     const next = await api(`/api/runtime?view=${encodeURIComponent(page)}&tab=${encodeURIComponent(trafficTab)}`);
-    const changed = Boolean(current.running) !== Boolean(next.running);
+    const prevStatus = current.status || (current.running ? "connected" : "disconnected");
+    const nextStatus = next.status || (next.running ? "connected" : "disconnected");
+    const changed = Boolean(current.running) !== Boolean(next.running) || prevStatus !== nextStatus;
     const now = Date.now();
     const downBps = next.running ? Number(next.downBps || 0) : 0;
     const upBps = next.running ? Number(next.upBps || 0) : 0;
@@ -2794,11 +2829,15 @@ async function pollRuntime() {
     lastTraffic.upMbps = (upBps * 8) / 1_000_000;
     current = next;
     syncShell();
-    if (next.ended && changed && !pending && next.logs?.at(-1) !== lastNotified) {
+    if (nextStatus === "error" && prevStatus !== "error" && next.statusError) {
+      notify(next.statusError, true);
+    } else if (next.ended && changed && !pending && next.logs?.at(-1) !== lastNotified) {
       lastNotified = next.logs?.at(-1);
       notify("Ядро остановилось. Подробности в журнале подключений.",true);
+    } else if (nextStatus === "connected" && prevStatus === "connecting") {
+      notify("Клиент подключён");
     }
-    if (changed) {
+    if (Boolean(prevStatus === "connected") !== Boolean(nextStatus === "connected")) {
       renderRightSidebar();
       render();
     }
@@ -2953,9 +2992,11 @@ async function autoPingUnmeasured() {
   await pingServerList(profiles);
 }
 
-// Auto-refresh active server latency every 15s while connected
+const isUiHidden = () => Boolean(document.hidden || window.__rpWindowHidden);
+
+// Auto-refresh active server latency every 15s while connected and visible
 setInterval(async () => {
-  if (!current.running || document.hidden || pending) return;
+  if (!current.running || isUiHidden() || pending) return;
   const active = activeProfileObj();
   if (!active) return;
   await pingProfile(active, null);
@@ -2976,13 +3017,15 @@ setInterval(async () => {
       setTimeout(autoPingUnmeasured, 1000);
     }
     async function refresh() {
-      if (!pending && !document.hidden) await pollRuntime();
-      setTimeout(refresh,1500);
+      if (!pending && !isUiHidden()) await pollRuntime();
+      setTimeout(refresh, current.status === "connecting" ? 300 : 2000);
     }
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && !pending) pollRuntime();
-    });
-    setTimeout(refresh,1500);
+    const onWake = () => {
+      if (!isUiHidden() && !pending) pollRuntime();
+    };
+    document.addEventListener("visibilitychange", onWake);
+    document.addEventListener("rp-visibility", onWake);
+    setTimeout(refresh, 2000);
   } catch (error) {
     notify(error.message,true);
   }

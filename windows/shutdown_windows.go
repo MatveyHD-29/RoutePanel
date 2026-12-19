@@ -3,8 +3,10 @@
 package main
 
 import (
+	"context"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -23,9 +25,12 @@ var (
 )
 
 const (
-	wmClose           = 0x0010
-	wmQueryEndSession = 0x0011
-	wmEndSession      = 0x0016
+	wmClose            = 0x0010
+	wmQueryEndSession  = 0x0011
+	wmEndSession       = 0x0016
+	wmPowerBroadcast   = 0x0218
+	pbtApmResumeSusp   = 0x0007
+	pbtApmResumeAuto   = 0x0012
 )
 
 func closeAppWindows() {
@@ -65,6 +70,21 @@ type winMsg struct {
 }
 
 func shutdownWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+	if msg == wmPowerBroadcast && (wParam == pbtApmResumeAuto || wParam == pbtApmResumeSusp) {
+		if app := shutdownAppRef; app != nil {
+			go func() {
+				time.Sleep(2500 * time.Millisecond)
+				app.mu.Lock()
+				defer app.mu.Unlock()
+				if app.core != nil && app.core.running() {
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					_ = app.reloadIfRunning(ctx)
+				}
+			}()
+		}
+		return 1
+	}
 	if msg == wmQueryEndSession || (msg == wmEndSession && wParam != 0) {
 		if app := shutdownAppRef; app != nil {
 			_ = recoverSystemProxy(app.dir)

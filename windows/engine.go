@@ -48,6 +48,7 @@ type engine struct {
 	upBps       atomic.Int64
 	downTotal   atomic.Int64
 	upTotal     atomic.Int64
+	apiFailures atomic.Int32
 }
 
 func cleanupOrphanCore(dir string) {
@@ -178,10 +179,14 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 	if err != nil {
 		return nil, err
 	}
+	cacheFile := filepath.Join(app.dir, "cache.db")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(cacheFile + suffix)
+	}
 	if exp, ok := compiled.Config["experimental"].(object); ok {
 		exp["cache_file"] = object{
 			"enabled": true,
-			"path":    filepath.Join(app.dir, "cache.db"),
+			"path":    cacheFile,
 		}
 	}
 	configFile := filepath.Join(e.dir, "config.json")
@@ -293,6 +298,7 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 
 func (e *engine) streamTraffic() {
 	streamClient := &http.Client{Transport: e.apiClient.Transport}
+	backoff := time.Second
 	for {
 		select {
 		case <-e.done:
@@ -316,10 +322,12 @@ func (e *engine) streamTraffic() {
 			select {
 			case <-e.done:
 				return
-			case <-time.After(1500 * time.Millisecond):
+			case <-time.After(backoff):
+				backoff = min(backoff*2, 10*time.Second)
 				continue
 			}
 		}
+		backoff = time.Second
 		scanner := bufio.NewScanner(resp.Body)
 		for scanner.Scan() {
 			var sample struct {
@@ -338,7 +346,8 @@ func (e *engine) streamTraffic() {
 		select {
 		case <-e.done:
 			return
-		case <-time.After(time.Second):
+		case <-time.After(backoff):
+			backoff = min(backoff*2, 10*time.Second)
 		}
 	}
 }

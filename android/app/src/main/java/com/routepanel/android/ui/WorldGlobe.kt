@@ -17,6 +17,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -103,14 +106,29 @@ fun RealWorldGlobe(
     var wasConnected by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     val isConnectedLatest by rememberUpdatedState(connected)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         if (countries.isEmpty()) countries = WorldMapStore.load(context)
     }
 
-    LaunchedEffect(connected, targetLat, targetLon, dragging) {
+    LaunchedEffect(connected, targetLat, targetLon, dragging, isResumed) {
+        if (!isResumed) return@LaunchedEffect
         while (true) {
-            delay(33) // ~30 FPS
+            delay(33) // ~30 FPS only while visible & animating
             if (wasConnected && !connected) {
                 idleLon = camLon
                 idleLat = camLat
@@ -128,6 +146,17 @@ fun RealWorldGlobe(
             camLat += (destLat - camLat) * 0.14
             camZoom += (destZoom - camZoom) * 0.12
             connectMix += (destMix - connectMix) * 0.14
+
+            if (connected && !dragging) {
+                val dLon = abs(lerpAngle(camLon, destLon, 1.0) - camLon)
+                if (dLon < 0.05 && abs(destLat - camLat) < 0.05 && abs(destZoom - camZoom) < 0.005 && abs(destMix - connectMix) < 0.005) {
+                    camLon = destLon
+                    camLat = destLat
+                    camZoom = destZoom
+                    connectMix = destMix
+                    break // Stop redrawing when static connected
+                }
+            }
         }
     }
 

@@ -101,7 +101,7 @@ func updateDNSText(text string, values map[string]string) string {
 // Outbound server names use the separate system resolver to bootstrap DoH/DoT.
 func compileDNS(general map[string]string, hostLines []configLine, result *compiled, defaultStrategy string) (object, string, bool) {
 	servers := []object{{"type": "local", "tag": "local"}}
-	dns := object{"servers": servers, "final": "local", "independent_cache": true}
+	dns := object{"servers": servers, "final": "local"}
 	var rules []object
 	hosts, issues := compileHosts(hostLines)
 	result.RouteIssues = append(result.RouteIssues, issues...)
@@ -173,7 +173,7 @@ func compileDNS(general map[string]string, hostLines []configLine, result *compi
 	case defaultStrategy != "":
 		dns["strategy"] = defaultStrategy
 	default:
-		dns["strategy"] = "prefer_ipv4"
+		dns["strategy"] = "ipv4_only"
 	}
 	return dns, primary, len(hosts) > 0 || len(upstreams) > 1 || primary != "local" || general["dns-server"] != ""
 }

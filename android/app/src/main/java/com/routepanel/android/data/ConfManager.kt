@@ -210,6 +210,11 @@ object ConfManager {
             ob.put("tag", tag)
             // Mobile LTE/5G networks often drop TCP Fast Open SYN+data packets
             ob.remove("tcp_fast_open")
+            if (ob.optString("type") in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls")) {
+                if (!ob.has("connect_timeout")) ob.put("connect_timeout", "5s")
+                if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
+                if (!ob.has("tcp_keep_alive_interval")) ob.put("tcp_keep_alive_interval", "15s")
+            }
             outbounds.put(ob)
             allNodeTags.add(tag)
             tagByName[p.id] = tag
@@ -231,14 +236,18 @@ object ConfManager {
 
         val activeProfile = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
         val activeIsHttp = activeProfile?.type.equals("http", ignoreCase = true)
+        val useRemoteDns = state.mode != "direct" && activeNodeTag.isNotEmpty()
 
-        val dns = JSONObject()
-            .put(
-                "servers", JSONArray()
-                    .put(JSONObject().put("type", "udp").put("tag", "dns-primary").put("server", "8.8.8.8"))
-                    .put(JSONObject().put("type", "https").put("tag", "dns-doh").put("server", "1.1.1.1"))
+        val dnsServers = JSONArray()
+            .put(JSONObject().put("type", "udp").put("tag", "dns-direct").put("server", "8.8.8.8"))
+        if (useRemoteDns) {
+            dnsServers.put(
+                JSONObject().put("type", "https").put("tag", "dns-remote").put("server", "1.1.1.1").put("detour", "proxy")
             )
-            .put("final", "dns-primary")
+        }
+        val dns = JSONObject()
+            .put("servers", dnsServers)
+            .put("final", if (useRemoteDns) "dns-remote" else "dns-direct")
             .put("strategy", "ipv4_only")
 
         val inbounds = JSONArray().put(
@@ -252,10 +261,12 @@ object ConfManager {
         val rawRules = mutableListOf<JSONObject>()
         rawRules.add(JSONObject().put("action", "sniff").put("timeout", "300ms"))
         rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
-        if (activeIsHttp) {
-            // HTTP proxies do not support UDP/QUIC; rejecting QUIC forces instant fallback to HTTPS/TCP
+        rawRules.add(JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"))
+        rawRules.add(JSONObject().put("ip_version", 6).put("action", "reject"))
+        if (useRemoteDns) {
+            // Reject QUIC (UDP 443) so YouTube/Chrome fall back to TCP/HTTPS through proxy without region leaks
             rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
-            if (state.mode == "proxy") {
+            if (activeIsHttp && state.mode == "proxy") {
                 rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))
             }
         }
@@ -265,6 +276,10 @@ object ConfManager {
             "proxy" -> if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
             else -> if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
         }
+
+        val directDomains = mutableListOf<String>()
+        val directSuffixes = mutableListOf<String>()
+        val directKeywords = mutableListOf<String>()
 
         if (state.mode == "rules") {
             val parsed = parse(state.confText)
@@ -283,14 +298,35 @@ object ConfManager {
                     finalOutbound = if (targetTag == "reject") "direct" else targetTag
                     break
                 }
+                if (targetTag == "direct") {
+                    when (entry.kind) {
+                        "DOMAIN" -> directDomains.add(entry.value.lowercase())
+                        "DOMAIN-SUFFIX" -> directSuffixes.add(entry.value.lowercase().trimStart('.'))
+                        "DOMAIN-KEYWORD" -> directKeywords.add(entry.value.lowercase())
+                    }
+                }
                 val ruleObj = buildSingBoxRule(entry, targetTag) ?: continue
                 rawRules.add(ruleObj)
             }
         }
 
+        if (useRemoteDns && (directDomains.isNotEmpty() || directSuffixes.isNotEmpty() || directKeywords.isNotEmpty())) {
+            val dnsRules = JSONArray()
+            if (directDomains.isNotEmpty()) {
+                dnsRules.put(JSONObject().put("domain", JSONArray(directDomains)).put("action", "route").put("server", "dns-direct"))
+            }
+            if (directSuffixes.isNotEmpty()) {
+                dnsRules.put(JSONObject().put("domain_suffix", JSONArray(directSuffixes)).put("action", "route").put("server", "dns-direct"))
+            }
+            if (directKeywords.isNotEmpty()) {
+                dnsRules.put(JSONObject().put("domain_keyword", JSONArray(directKeywords)).put("action", "route").put("server", "dns-direct"))
+            }
+            dns.put("rules", dnsRules)
+        }
+
         val compacted = compactRules(rawRules)
         val route = JSONObject()
-            .put("default_domain_resolver", "dns-primary")
+            .put("default_domain_resolver", "dns-direct")
             .put("final", finalOutbound)
             .put("rules", JSONArray(compacted))
 
@@ -299,7 +335,7 @@ object ConfManager {
             .put("cache_file", JSONObject().put("enabled", true).put("path", cacheDbPath))
 
         return JSONObject()
-            .put("log", JSONObject().put("level", "info").put("timestamp", true))
+            .put("log", JSONObject().put("level", "warn").put("timestamp", true))
             .put("dns", dns)
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)

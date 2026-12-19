@@ -47,7 +47,8 @@ func TestImportShadowrocketDocument(t *testing.T) {
 		t.Fatalf("issues %v, warnings %v", c.RouteIssues, c.Warnings)
 	}
 	rules := c.Config["route"].(object)["rules"].([]object)
-	if len(rules) != 6 || rules[2]["action"] != "reject" || rules[5]["outbound"] != "proxy" {
+	// First 5 rules are system rules: sniff, hijack-dns, ip_is_private->direct, ip_version=6->reject, quic->reject
+	if len(rules) != 9 || rules[5]["action"] != "reject" || rules[8]["outbound"] != "proxy" {
 		t.Fatalf("unexpected rules %v", rules)
 	}
 }

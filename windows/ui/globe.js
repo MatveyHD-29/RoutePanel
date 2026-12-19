@@ -252,21 +252,23 @@ window.RouteGlobe = (function () {
 
     let lastFrame = 0;
     const onVisibility = () => {
-      if (!document.hidden && !rafId && canvas.isConnected) {
+      if (!(document.hidden || window.__rpWindowHidden) && !rafId && canvas.isConnected) {
         lastFrame = 0;
         rafId = requestAnimationFrame(frame);
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("rp-visibility", onVisibility);
 
     function frame(now) {
       if (!canvas.isConnected) {
         window.removeEventListener("resize", resize);
         document.removeEventListener("visibilitychange", onVisibility);
+        document.removeEventListener("rp-visibility", onVisibility);
         rafId = 0;
         return;
       }
-      if (document.hidden) {
+      if (document.hidden || window.__rpWindowHidden) {
         rafId = 0;
         return;
       }
@@ -623,10 +625,26 @@ window.RouteGlobe = (function () {
       ctx.strokeStyle = dark ? "rgba(148, 163, 184, 0.22)" : "rgba(100, 116, 139, 0.25)";
       ctx.stroke();
 
+      const hasArcs = connected && Array.isArray(activeState.secondaryNodes) && activeState.secondaryNodes.length > 0;
+      const settled = connected && !isDragging && !hasArcs &&
+        Math.abs((((targetLon - camLon + 540) % 360) - 180)) < 0.08 &&
+        Math.abs(targetLat - camLat) < 0.08 &&
+        Math.abs(targetZoom - camZoom) < 0.005 &&
+        Math.abs(targetMix - connectMix) < 0.005;
+      if (settled) {
+        rafId = 0;
+        return;
+      }
       rafId = requestAnimationFrame(frame);
     }
 
     rafId = requestAnimationFrame(frame);
+    canvas._rpWake = () => {
+      if (!rafId && canvas.isConnected && !(document.hidden || window.__rpWindowHidden)) {
+        lastFrame = 0;
+        rafId = requestAnimationFrame(frame);
+      }
+    };
   }
 
   function update(next) {
@@ -644,6 +662,8 @@ window.RouteGlobe = (function () {
       secondaryNodes: Array.isArray(next.secondaryNodes) ? next.secondaryNodes : activeState.secondaryNodes,
       onSelectProfile: typeof next.onSelectProfile === "function" ? next.onSelectProfile : activeState.onSelectProfile
     };
+    const cv = document.querySelector(".globe-canvas");
+    if (cv && typeof cv._rpWake === "function") cv._rpWake();
   }
 
   function unmount() {

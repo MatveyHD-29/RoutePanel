@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -114,12 +116,15 @@ func TestCompilePerformanceDefaults(t *testing.T) {
 	}
 	c := compile(s, 10808, 9090, "sec")
 
-	if c.Config["log"].(object)["level"] != "info" {
-		t.Fatalf("expected info log level by default, got %v", c.Config["log"])
+	if c.Config["log"].(object)["level"] != "warn" {
+		t.Fatalf("expected warn log level by default, got %v", c.Config["log"])
 	}
 	dns := c.Config["dns"].(object)
-	if dns["independent_cache"] != true || dns["strategy"] != "prefer_ipv4" {
+	if dns["strategy"] != "ipv4_only" {
 		t.Fatalf("unexpected dns config: %v", dns)
+	}
+	if _, hasOldCache := dns["independent_cache"]; hasOldCache {
+		t.Fatalf("deprecated independent_cache must not be set: %v", dns)
 	}
 	route := c.Config["route"].(object)
 	if _, hasFindProcess := route["find_process"]; hasFindProcess {
@@ -231,5 +236,169 @@ func TestParseNaiveProfiles(t *testing.T) {
 	}
 	if p2.Outbound["type"] != "naive" || p2.Outbound["quic"] != true || fmt.Sprint(p2.Outbound["server_port"]) != "443" {
 		t.Fatalf("unexpected naive+quic profile: %+v", p2)
+	}
+}
+
+func TestCompileGlobalModeStripsAllRules(t *testing.T) {
+	p1, err := parseProfile("socks5://203.0.113.10:1080#S1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := document{
+		Name: "rules.conf",
+		Text: "[General]\nalways-reject-url-rewrite = true\n[Proxy Group]\nG = select, DIRECT, S1\n[Rule]\nDOMAIN-SUFFIX,blocked.example,REJECT\nDOMAIN-SUFFIX,direct.example,DIRECT\nFINAL,DIRECT\n[URL Rewrite]\n^http://ad.example/ - reject\n",
+	}
+	s := state{
+		Mode:          "proxy",
+		Capture:       "system",
+		ActiveDoc:     "rules.conf",
+		ActiveProfile: p1.ID,
+		Profiles:      []profile{p1},
+		Documents:     []document{doc},
+	}
+	c := compile(s, 10808, 9090, "sec")
+	route := c.Config["route"].(object)
+	if route["final"] != "proxy" {
+		t.Fatalf("expected route.final=proxy in Global mode, got %v", route["final"])
+	}
+	for _, r := range route["rules"].([]object) {
+		if r["domain_suffix"] != nil || r["domain"] != nil || r["domain_keyword"] != nil {
+			t.Fatalf("user rule leaked into Global mode: %v", r)
+		}
+	}
+	if c.HTTP.enabled() {
+		t.Fatalf("URL rewrite leaked into Global mode")
+	}
+	dns := c.Config["dns"].(object)
+	if dns["final"] != "dns-remote" || dns["strategy"] != "ipv4_only" {
+		t.Fatalf("expected remote DoH DNS with ipv4_only in Global mode, got %v", dns)
+	}
+}
+
+func TestCompileTUNNoLoopAndNoLeaks(t *testing.T) {
+	p1, err := parseProfile("http://user:pass@198.51.100.42:8000#Proxy1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := state{
+		Mode:          "proxy",
+		Capture:       "tun",
+		ActiveProfile: p1.ID,
+		Profiles:      []profile{p1},
+	}
+	c := compile(s, 10808, 9090, "sec")
+	route := c.Config["route"].(object)
+	if route["auto_detect_interface"] != true {
+		t.Fatalf("expected auto_detect_interface=true in TUN mode")
+	}
+	var tun object
+	for _, in := range c.Config["inbounds"].([]object) {
+		if in["tag"] == "tun-in" {
+			tun = in
+			break
+		}
+	}
+	if tun == nil {
+		t.Fatalf("missing tun-in inbound")
+	}
+	if tun["stack"] != "system" {
+		t.Fatalf("expected default TUN stack=system, got %v", tun["stack"])
+	}
+	excludes, _ := tun["route_exclude_address"].([]string)
+	hasServerExclude := false
+	for _, ex := range excludes {
+		if ex == "198.51.100.42/32" {
+			hasServerExclude = true
+		}
+	}
+	if !hasServerExclude {
+		t.Fatalf("expected proxy server IP excluded from TUN, got %v", excludes)
+	}
+	var hasIPv6Reject, hasQuicReject bool
+	for _, r := range route["rules"].([]object) {
+		if r["ip_version"] == 6 && r["action"] == "reject" {
+			hasIPv6Reject = true
+		}
+		if r["protocol"] == "quic" && r["action"] == "reject" {
+			hasQuicReject = true
+		}
+	}
+	if !hasIPv6Reject || !hasQuicReject {
+		t.Fatalf("expected IPv6 and QUIC reject rules, got %v", route["rules"])
+	}
+	var nodeOb object
+	for _, ob := range c.Config["outbounds"].([]object) {
+		if ob["tag"] == "node-"+p1.ID {
+			nodeOb = ob
+			break
+		}
+	}
+	if nodeOb == nil || nodeOb["tcp_keep_alive"] != "30s" {
+		t.Fatalf("expected tcp_keep_alive=30s on outbound, got %v", nodeOb)
+	}
+}
+
+func TestSingBoxCheckCompiledConfigs(t *testing.T) {
+	singBox, err := filepath.Abs("sing-box.exe")
+	if err != nil {
+		t.Fatalf("resolve sing-box.exe: %v", err)
+	}
+	if _, err := os.Stat(singBox); err != nil {
+		t.Skip("sing-box.exe not present in working directory")
+	}
+	p1 := profile{
+		ID:       "p1",
+		Name:     "Test HTTP",
+		Outbound: object{"type": "http", "server": "198.51.100.42", "server_port": 8080},
+	}
+	conf := strings.Join([]string{
+		"[General]",
+		"dns-server = system",
+		"",
+		"[Rule]",
+		"# @group name=DirectGroup policy=DIRECT enabled=1",
+		"DOMAIN-SUFFIX,bank.example,DIRECT",
+		"# @endgroup",
+		"# @group name=ProxyGroup policy=PROXY enabled=1",
+		"DOMAIN-SUFFIX,video.example,PROXY",
+		"# @endgroup",
+		"FINAL,PROXY",
+	}, "\n")
+	cases := []struct {
+		mode    string
+		capture string
+	}{
+		{"rules", "system"},
+		{"rules", "tun"},
+		{"proxy", "system"},
+		{"proxy", "tun"},
+		{"direct", "system"},
+	}
+	tmp := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.mode+"_"+tc.capture, func(t *testing.T) {
+			s := state{
+				Mode:          tc.mode,
+				Capture:       tc.capture,
+				ActiveProfile: p1.ID,
+				Profiles:      []profile{p1},
+				ActiveDoc:     "test.conf",
+				Documents:     []document{{Name: "test.conf", Text: conf}},
+			}
+			c := compile(s, 10808, 9090, "sec")
+			data, err := json.MarshalIndent(c.Config, "", "  ")
+			if err != nil {
+				t.Fatalf("marshal config: %v", err)
+			}
+			cfgPath := filepath.Join(tmp, tc.mode+"_"+tc.capture+".json")
+			if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			cmd := exec.Command(singBox, "check", "-c", cfgPath)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("sing-box check failed: %v\noutput:\n%s\nconfig:\n%s", err, string(out), string(data))
+			}
+		})
 	}
 }
