@@ -12,7 +12,7 @@ android {
         applicationId = "com.routepanel.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 20
+        versionCode = 21
         versionName = "2.2.0"
 
         ndk {
@@ -55,6 +55,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

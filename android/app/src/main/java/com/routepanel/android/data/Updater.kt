@@ -3,6 +3,7 @@ package com.routepanel.android.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.routepanel.android.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -10,7 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Updater {
-    const val CURRENT_VERSION = "2.1.0"
+    val CURRENT_VERSION: String get() = BuildConfig.VERSION_NAME
     const val GITHUB_REPO = "MatveyHD-29/RoutePanel"
     const val GITHUB_URL = "https://github.com/$GITHUB_REPO"
 
