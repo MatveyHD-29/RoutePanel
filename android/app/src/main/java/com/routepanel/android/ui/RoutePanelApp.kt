@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -566,17 +567,20 @@ private fun HomeScreen(
                 targetLon = geo?.lon ?: 14.4,
                 idleNodes = idleNodes,
                 secondaryNodes = secondaryNodes,
+                horizonFromBottom = if (isWide) null else 173.dp,
                 modifier = Modifier.fillMaxSize()
             )
         }
     }
 
     val controlsBlock: @Composable (Modifier) -> Unit = { mod ->
-        val glowAlpha by animateFloatAsState(
+        val inPreview = LocalInspectionMode.current
+        val animatedGlowAlpha by animateFloatAsState(
             targetValue = if (runtime.connected) 1f else 0f,
             animationSpec = tween(420),
             label = "power_glow"
         )
+        val glowAlpha = if (inPreview) (if (runtime.connected) 1f else 0f) else animatedGlowAlpha
         Column(
             modifier = mod,
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -718,14 +722,9 @@ private fun HomeScreen(
             controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
         }
     } else {
-        // Phone: full-bleed globe behind floating glass server pill & horizon-straddling power button
+        // Phone: full-bleed globe whose lower horizon arc passes strictly through the vertical center of the power button
         Box(modifier = Modifier.fillMaxSize()) {
-            globeBlock(
-                Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.72f)
-                    .align(Alignment.TopCenter)
-            )
+            globeBlock(Modifier.fillMaxSize())
             controlsBlock(
                 Modifier
                     .fillMaxWidth()
@@ -2006,13 +2005,13 @@ private fun formatBytes(b: Long): String {
     }
 }
 
-@Preview(name = "Home — Connected", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0D12)
+@Preview(name = "Home — Connected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF0A0D12)
 @Composable
 fun HomeScreenConnectedPreview() {
     HomeScreenPreviewContent(connected = true)
 }
 
-@Preview(name = "Home — Disconnected", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0D12)
+@Preview(name = "Home — Disconnected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF0A0D12)
 @Composable
 fun HomeScreenDisconnectedPreview() {
     HomeScreenPreviewContent(connected = false)
@@ -2037,7 +2036,7 @@ private fun HomeScreenPreviewContent(connected: Boolean) {
     )
     val sampleRuntime = RuntimeState(
         connected = connected,
-        startedAtMs = if (connected) System.currentTimeMillis() - 1202_000L else 0L
+        startedAtMs = if (connected) System.currentTimeMillis() - 10_000L else 0L
     )
     val sampleGeo = mapOf(
         "2.26.11.33" to AppRepository.GeoInfo("Германия", "DE", "Frankfurt", 51.16, 10.45)

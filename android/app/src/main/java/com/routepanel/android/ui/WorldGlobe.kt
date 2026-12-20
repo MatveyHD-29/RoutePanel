@@ -21,7 +21,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -98,24 +100,27 @@ fun RealWorldGlobe(
     targetLon: Double = 14.4,
     idleNodes: List<GlobeNode> = emptyList(),
     secondaryNodes: List<GlobeNode> = emptyList(),
+    horizonFromBottom: Dp? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val inPreview = LocalInspectionMode.current
     var countries by remember { mutableStateOf<List<GlobeCountry>>(WorldMapStore.cached ?: emptyList()) }
     var idleLon by remember { mutableDoubleStateOf(20.0) }
     var idleLat by remember { mutableDoubleStateOf(26.0) }
-    var camLon by remember { mutableDoubleStateOf(20.0) }
-    var camLat by remember { mutableDoubleStateOf(26.0) }
-    var camZoom by remember { mutableDoubleStateOf(1.0) }
-    var connectMix by remember { mutableDoubleStateOf(0.0) }
+    var camLon by remember { mutableDoubleStateOf(if (inPreview && connected) targetLon else 20.0) }
+    var camLat by remember { mutableDoubleStateOf(if (inPreview && connected) targetLat else 26.0) }
+    var camZoom by remember { mutableDoubleStateOf(if (inPreview && connected) 1.95 else 1.0) }
+    var connectMix by remember { mutableDoubleStateOf(if (inPreview && connected) 1.0 else 0.0) }
     var wasConnected by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     val isConnectedLatest by rememberUpdatedState(connected)
-    val glowAlpha by animateFloatAsState(
+    val animatedGlowAlpha by animateFloatAsState(
         targetValue = if (connected) 1f else 0f,
         animationSpec = tween(450),
         label = "globe_glow"
     )
+    val glowAlpha = if (inPreview) (if (connected) 1f else 0f) else animatedGlowAlpha
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
 
@@ -210,8 +215,15 @@ fun RealWorldGlobe(
         }
     ) {
         val cx = size.width * 0.5f
-        val cy = size.height * 0.44f
         val radius = (minOf(size.width, size.height) * 0.44f * camZoom.toFloat()).coerceAtLeast(40f)
+        val cy = if (horizonFromBottom != null) {
+            val horizonY = size.height - horizonFromBottom.toPx()
+            val idleCy = (horizonY - 70.dp.toPx()) * 0.5f
+            val connectedCy = horizonY - radius
+            idleCy + (connectedCy - idleCy) * connectMix.toFloat().coerceIn(0f, 1f)
+        } else {
+            size.height * 0.44f
+        }
         val rotLonRad = camLon * DEG
         val rotLatRad = camLat * DEG
         val sinRLat = sin(rotLatRad)
@@ -220,14 +232,14 @@ fun RealWorldGlobe(
 
         val glowScale = if (dark) 1.0f else 0.72f
 
-        // Layer 1: External diffused atmospheric glow below the lower horizon arc (strictly while connected)
+        // Layer 1: Wide soft external atmospheric halo around the lower horizon arc (strictly while connected)
         if (glowAlpha > 0.005f) {
-            val haloCenter = Offset(cx, cy + radius * 0.92f)
-            val haloRadius = radius * 1.15f
+            val haloCenter = Offset(cx, cy + radius * 0.96f)
+            val haloRadius = minOf(size.width * 0.78f, radius * 0.92f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to Color(0xFF3B82F6).copy(alpha = 0.28f * glowAlpha * glowScale),
-                    0.48f to Color(0xFF1D4ED8).copy(alpha = 0.10f * glowAlpha * glowScale),
+                    0.0f to Color(0xFF3B82F6).copy(alpha = 0.30f * glowAlpha * glowScale),
+                    0.45f to Color(0xFF1D4ED8).copy(alpha = 0.12f * glowAlpha * glowScale),
                     1.0f to Color.Transparent,
                     center = haloCenter,
                     radius = haloRadius
@@ -324,11 +336,11 @@ fun RealWorldGlobe(
             // Layer 2: Inner atmospheric haze rising upward from the lower edge inside the sphere
             if (glowAlpha > 0.005f) {
                 val innerCenter = Offset(cx, cy + radius * 1.02f)
-                val innerRadius = radius * 0.85f
+                val innerRadius = radius * 0.78f
                 drawCircle(
                     brush = Brush.radialGradient(
-                        0.0f to Color(0xFF60A5FA).copy(alpha = 0.22f * glowAlpha * glowScale),
-                        0.55f to Color(0xFF3B82F6).copy(alpha = 0.07f * glowAlpha * glowScale),
+                        0.0f to Color(0xFF60A5FA).copy(alpha = 0.24f * glowAlpha * glowScale),
+                        0.50f to Color(0xFF3B82F6).copy(alpha = 0.08f * glowAlpha * glowScale),
                         1.0f to Color.Transparent,
                         center = innerCenter,
                         radius = innerRadius
@@ -339,30 +351,30 @@ fun RealWorldGlobe(
             }
         }
 
-        // Subtle neutral sphere outline + Layer 3: Luminous horizon rim along bottom arc (strictly while connected)
+        // Subtle neutral sphere outline + Layer 3: Soft luminous horizon rim along bottom arc (strictly while connected)
         drawCircle(
-            color = if (dark) Color(0x1E94A3B8) else Color(0x1E0F172A),
+            color = if (dark) Color(0x1294A3B8) else Color(0x160F172A),
             radius = radius,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.0f)
+            style = Stroke(width = 0.8f)
         )
         if (glowAlpha > 0.005f) {
             drawArc(
                 brush = Brush.horizontalGradient(
                     0.0f to Color.Transparent,
-                    0.25f to Color(0xFF60A5FA).copy(alpha = 0.30f * glowAlpha * glowScale),
-                    0.5f to Color(0xFF93C5FD).copy(alpha = 0.75f * glowAlpha * glowScale),
-                    0.75f to Color(0xFF60A5FA).copy(alpha = 0.30f * glowAlpha * glowScale),
+                    0.22f to Color(0xFF60A5FA).copy(alpha = 0.16f * glowAlpha * glowScale),
+                    0.5f to Color(0xFF93C5FD).copy(alpha = 0.42f * glowAlpha * glowScale),
+                    0.78f to Color(0xFF60A5FA).copy(alpha = 0.16f * glowAlpha * glowScale),
                     1.0f to Color.Transparent,
-                    startX = cx - radius * 0.95f,
-                    endX = cx + radius * 0.95f
+                    startX = 0f,
+                    endX = size.width
                 ),
                 startAngle = 20f,
                 sweepAngle = 140f,
                 useCenter = false,
                 topLeft = Offset(cx - radius, cy - radius),
                 size = Size(radius * 2f, radius * 2f),
-                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
             )
         }
 
