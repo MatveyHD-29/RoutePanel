@@ -93,6 +93,9 @@ private fun lerpAngle(a: Double, b: Double, t: Double): Double {
 class GlobeController {
     internal var onDragDelta: ((Float, Float) -> Unit)? = null
     internal var onDraggingChanged: ((Boolean) -> Unit)? = null
+    var centerX: Float = 0f
+    var centerY: Float = 0f
+    var radius: Float = 0f
 
     fun setDragging(dragging: Boolean) {
         onDraggingChanged?.invoke(dragging)
@@ -115,6 +118,9 @@ fun RealWorldGlobe(
     secondaryNodes: List<GlobeNode> = emptyList(),
     horizonFromBottom: Dp? = null,
     horizonYFromTopPx: Float? = null,
+    topSafeInsetPx: Float = 0f,
+    extraTopPx: Float = 0f,
+    showIdleBadges: Boolean = true,
     interactive: Boolean = true,
     controller: GlobeController? = null,
     modifier: Modifier = Modifier
@@ -126,7 +132,7 @@ fun RealWorldGlobe(
     var idleLat by remember { mutableDoubleStateOf(26.0) }
     var camLon by remember { mutableDoubleStateOf(if (inPreview && connected) targetLon else 20.0) }
     var camLat by remember { mutableDoubleStateOf(if (inPreview && connected) targetLat else 26.0) }
-    var camZoom by remember { mutableDoubleStateOf(if (inPreview && connected) 1.95 else 1.0) }
+    var camZoom by remember { mutableDoubleStateOf(if (inPreview && connected) 1.14 else 1.0) }
     var connectMix by remember { mutableDoubleStateOf(if (inPreview && connected) 1.0 else 0.0) }
     var wasConnected by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -196,7 +202,7 @@ fun RealWorldGlobe(
             val swayLat = if (connected) cos(swayPhase * 0.7) * 1.1 else 0.0
             val destLon = if (connected) targetLon + swayLon else idleLon
             val destLat = if (connected) (targetLat + swayLat).coerceIn(-65.0, 75.0) else idleLat
-            val destZoom = if (connected) 1.95 else 1.0
+            val destZoom = if (connected) 1.14 else 1.0
             val destMix = if (connected) 1.0 else 0.0
 
             camLon = lerpAngle(camLon, destLon, 0.14)
@@ -250,18 +256,21 @@ fun RealWorldGlobe(
 
     Canvas(modifier = canvasModifier) {
         val cx = size.width * 0.5f
-        val radius = (minOf(size.width, size.height) * 0.44f * camZoom.toFloat()).coerceAtLeast(40f)
+        val radius = (minOf(size.width, size.height) * 0.72f * camZoom.toFloat()).coerceAtLeast(40f)
         val horizonY = when {
             horizonYFromTopPx != null -> horizonYFromTopPx
             horizonFromBottom != null -> size.height - horizonFromBottom.toPx()
             else -> null
         }
         val cy = if (horizonY != null) {
-            val idleCy = (horizonY - 70.dp.toPx()) * 0.5f
-            val connectedCy = horizonY - radius
-            idleCy + (connectedCy - idleCy) * connectMix.toFloat().coerceIn(0f, 1f)
+            horizonY - radius
         } else {
             size.height * 0.44f
+        }
+        controller?.let {
+            it.centerX = cx
+            it.centerY = cy - extraTopPx
+            it.radius = radius
         }
         val rotLonRad = camLon * DEG
         val rotLatRad = camLat * DEG
@@ -417,9 +426,11 @@ fun RealWorldGlobe(
             )
         }
 
-        // Disconnected overview: show all server location dots + best ping pills
-        if (connectMix < 0.5 && idleNodes.isNotEmpty()) {
+        // Disconnected overview: show server location dots + best ping pills strictly inside visible globe bounds (Home tab only)
+        if (showIdleBadges && connectMix < 0.5 && idleNodes.isNotEmpty()) {
             val idleAlpha = (1.0 - connectMix * 2.0).toFloat().coerceIn(0f, 1f)
+            val minBadgeY = topSafeInsetPx + 18f
+            val maxBadgeY = (horizonY ?: (cy + radius)) - 44f
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = 24f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -443,6 +454,7 @@ fun RealWorldGlobe(
                 if (z3 <= 0.08) continue
                 val sx = cx + radius * x3.toFloat()
                 val sy = cy - radius * y3.toFloat()
+                if (sy < minBadgeY || sy > maxBadgeY) continue
                 val ringColor = when {
                     node.selected -> Color(0xFF3B82F6)
                     node.pingMs in 1..149 -> Color(0xFF22C55E)
@@ -566,7 +578,7 @@ fun RealWorldGlobe(
                     val textWidth = labelPaint.measureText(display)
                     val padH = 26f
                     val pillH = 54f
-                    val pillTop = primarySy + 22f
+                    val pillTop = maxOf(primarySy + 22f, topSafeInsetPx + 12f)
                     val pillRect = android.graphics.RectF(
                         primarySx - textWidth * 0.5f - padH,
                         pillTop,

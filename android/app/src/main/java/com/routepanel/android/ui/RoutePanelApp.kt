@@ -62,7 +62,9 @@ import com.routepanel.android.data.*
 import com.routepanel.android.vpn.RoutePanelVpnService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 
+private val LocalTopBarPadding = compositionLocalOf { 0.dp }
 private val LocalBottomBarPadding = compositionLocalOf { 0.dp }
 
 @Composable
@@ -203,6 +205,7 @@ fun RoutePanelApp(
         var rootTopY by remember { mutableFloatStateOf(0f) }
         var powerBtnCenterYInRoot by remember { mutableFloatStateOf(-1f) }
         val globeController = remember { GlobeController() }
+        val density = LocalDensity.current
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -211,7 +214,8 @@ fun RoutePanelApp(
         ) {
         val isWide = maxWidth >= 600.dp
         val isHomeTab = tab == 0
-        var scaffoldBottomPadding by remember { mutableStateOf(0.dp) }
+        var topBarHeight by remember { mutableStateOf(64.dp) }
+        var bottomBarHeight by remember { mutableStateOf(if (isWide) 0.dp else 96.dp) }
         val navItems = listOf(
             Triple("Главная", Icons.Outlined.Public, 0),
             Triple("Серверы", Icons.Outlined.Dns, 1),
@@ -220,7 +224,7 @@ fun RoutePanelApp(
             Triple("Настройки", Icons.Outlined.Settings, 4)
         )
 
-        // Shared animated globe background layer (above p.page, strictly behind tab content & floating BottomBar)
+        // LAYER 1 (Background): Shared animated globe layer strictly behind tab content & floating bars
         SharedGlobeBackdrop(
             p = p,
             state = state,
@@ -229,113 +233,25 @@ fun RoutePanelApp(
             pings = pings,
             isHomeTab = isHomeTab,
             isWide = isWide,
-            horizonFromBottom = if (isWide) null else 173.dp + scaffoldBottomPadding,
+            horizonFromBottom = if (isWide) null else 179.dp + bottomBarHeight,
             exactHorizonYInRootPx = if (!isWide && powerBtnCenterYInRoot > 0f) (powerBtnCenterYInRoot - rootTopY) else null,
+            topSafeInsetDp = topBarHeight + 14.dp,
             controller = globeController,
             repository = repository,
             modifier = Modifier.fillMaxSize()
         )
 
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(top = 8.dp, bottom = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    RpGlassPill(
-                        p = p,
-                        color = p.glassBg,
-                        borderColor = p.glassBorder
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
-                            RoutePanelLogo(style = state.appIcon, size = 24.dp)
-                            Text(
-                                "RoutePanel",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = p.ink,
-                                letterSpacing = (-0.3).sp
-                            )
-                        }
-                    }
-                }
-            },
-            bottomBar = {
-                if (!isWide) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        RpGlassPill(
-                            p = p,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(30.dp),
-                            color = p.glassDockBg,
-                            borderColor = p.glassBorder
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceAround,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                navItems.forEach { (label, icon, idx) ->
-                                    val active = tab == idx
-                                    val activeColor = Color(0xFF4F94FF)
-                                    val tint = if (active) activeColor else p.muted
-                                    Column(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = { tab = idx }
-                                            )
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(icon, label, Modifier.size(21.dp), tint = tint)
-                                        Text(
-                                            label,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = tint,
-                                            maxLines = 1
-                                        )
-                                        Box(
-                                            Modifier
-                                                .size(4.dp)
-                                                .clip(CircleShape)
-                                                .background(if (active) activeColor else Color.Transparent)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        ) { padding ->
-            scaffoldBottomPadding = padding.calculateBottomPadding()
-            CompositionLocalProvider(LocalBottomBarPadding provides scaffoldBottomPadding) {
-            Row(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+        // LAYER 2 (Tab Content): Edge-to-edge scrollable screens with explicit safe insets for fixed bars
+        CompositionLocalProvider(
+            LocalTopBarPadding provides topBarHeight,
+            LocalBottomBarPadding provides if (isWide) 0.dp else bottomBarHeight
+        ) {
+            Row(Modifier.fillMaxSize()) {
                 if (isWide) {
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
+                            .padding(top = topBarHeight)
                             .navigationBarsPadding()
                             .padding(start = 12.dp, top = 8.dp, bottom = 12.dp)
                     ) {
@@ -470,6 +386,102 @@ fun RoutePanelApp(
                     }
                 }
             }
+        }
+
+        // LAYER 3 (Overlays): Floating top RoutePanel capsule & floating bottom navigation dock
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onGloballyPositioned { coords ->
+                    topBarHeight = with(density) { coords.size.height.toDp() }
+                }
+                .statusBarsPadding()
+                .padding(top = 8.dp, bottom = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            RpGlassPill(
+                p = p,
+                color = p.glassBg,
+                borderColor = p.glassBorder
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    RoutePanelLogo(style = state.appIcon, size = 24.dp)
+                    Text(
+                        "RoutePanel",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = p.ink,
+                        letterSpacing = (-0.3).sp
+                    )
+                }
+            }
+        }
+
+        if (!isWide) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        bottomBarHeight = with(density) { coords.size.height.toDp() }
+                    }
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                RpGlassPill(
+                    p = p,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(30.dp),
+                    color = p.glassDockBg,
+                    borderColor = p.glassBorder
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        navItems.forEach { (label, icon, idx) ->
+                            val active = tab == idx
+                            val activeColor = Color(0xFF4F94FF)
+                            val tint = if (active) activeColor else p.muted
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { tab = idx }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(icon, label, Modifier.size(21.dp), tint = tint)
+                                Text(
+                                    label,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = tint,
+                                    maxLines = 1
+                                )
+                                Box(
+                                    Modifier
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) activeColor else Color.Transparent)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         // Top-center floating pill toast (matches Windows v2.0+)
@@ -527,6 +539,7 @@ private fun SharedGlobeBackdrop(
     isWide: Boolean,
     horizonFromBottom: Dp?,
     exactHorizonYInRootPx: Float? = null,
+    topSafeInsetDp: Dp = 64.dp,
     controller: GlobeController? = null,
     repository: AppRepository? = null,
     modifier: Modifier = Modifier
@@ -590,8 +603,10 @@ private fun SharedGlobeBackdrop(
     val bgProgress = if (inPreview) (if (isHomeTab) 0f else 1f) else animatedBgProgress
 
     BoxWithConstraints(modifier = modifier) {
-        val extraTop = 120.dp
-        val extraTopPx = with(LocalDensity.current) { extraTop.toPx() }
+        val extraTop = 200.dp
+        val density = LocalDensity.current
+        val extraTopPx = with(density) { extraTop.toPx() }
+        val topSafeInsetPx = with(density) { topSafeInsetDp.toPx() } + extraTopPx
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -606,10 +621,10 @@ private fun SharedGlobeBackdrop(
                     }
                 }
                 .graphicsLayer {
-                    val scale = 1f + 0.10f * bgProgress
+                    val scale = 1f + 0.08f * bgProgress
                     scaleX = scale
                     scaleY = scale
-                    alpha = 1f - 0.60f * bgProgress
+                    alpha = 1f - 0.65f * bgProgress
                     translationY = (size.height - extraTopPx) * 0.34f * bgProgress
                     translationX = if (isWide) -size.width * 0.16f * (1f - bgProgress) else 0f
                 }
@@ -625,6 +640,9 @@ private fun SharedGlobeBackdrop(
                 secondaryNodes = secondaryNodes,
                 horizonFromBottom = horizonFromBottom,
                 horizonYFromTopPx = exactHorizonYInRootPx?.let { it + extraTopPx },
+                topSafeInsetPx = topSafeInsetPx,
+                extraTopPx = extraTopPx,
+                showIdleBadges = isHomeTab,
                 interactive = isHomeTab && controller == null,
                 controller = controller,
                 modifier = Modifier.fillMaxSize()
@@ -812,24 +830,50 @@ private fun HomeScreen(
         }
     }
 
+    var homeOriginX by remember { mutableFloatStateOf(0f) }
+    var homeOriginY by remember { mutableFloatStateOf(0f) }
+    var controlsTopYInRoot by remember { mutableFloatStateOf(-1f) }
     val dragMod = if (globeController != null) {
-        Modifier.pointerInput(globeController) {
-            detectDragGestures(
-                onDragStart = { globeController.setDragging(true) },
-                onDragEnd = { globeController.setDragging(false) },
-                onDragCancel = { globeController.setDragging(false) },
-                onDrag = { change, dragAmount ->
-                    change.consume()
-                    globeController.dragBy(dragAmount.x, dragAmount.y)
-                }
-            )
-        }
+        Modifier
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                homeOriginX = pos.x
+                homeOriginY = pos.y
+            }
+            .pointerInput(globeController) {
+                var dragAllowed = false
+                detectDragGestures(
+                    onDragStart = { startOffset ->
+                        val sx = homeOriginX + startOffset.x
+                        val sy = homeOriginY + startOffset.y
+                        val inCircle = globeController.radius > 0f &&
+                            hypot(sx - globeController.centerX, sy - globeController.centerY) <= globeController.radius
+                        val aboveControls = controlsTopYInRoot <= 0f || sy < controlsTopYInRoot
+                        dragAllowed = inCircle && aboveControls
+                        if (dragAllowed) globeController.setDragging(true)
+                    },
+                    onDragEnd = {
+                        if (dragAllowed) globeController.setDragging(false)
+                        dragAllowed = false
+                    },
+                    onDragCancel = {
+                        if (dragAllowed) globeController.setDragging(false)
+                        dragAllowed = false
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (dragAllowed) {
+                            change.consume()
+                            globeController.dragBy(dragAmount.x, dragAmount.y)
+                        }
+                    }
+                )
+            }
     } else Modifier
 
     if (isWide) {
         // Two-pane balanced layout for unfolded Fold / tablet screens (globe sits in shared backdrop on the left)
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 24.dp, end = 24.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
@@ -837,14 +881,17 @@ private fun HomeScreen(
             controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
         }
     } else {
-        // Phone: floating glass server pill & horizon-straddling power button over shared globe backdrop
+        // Phone: floating glass server pill & horizon-straddling power button strictly above BottomBar
         val bottomBarPad = LocalBottomBarPadding.current
         Box(modifier = Modifier.fillMaxSize().then(dragMod)) {
             controlsBlock(
                 Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 6.dp + bottomBarPad)
+                    .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 12.dp + bottomBarPad)
+                    .onGloballyPositioned { coords ->
+                        controlsTopYInRoot = coords.positionInRoot().y
+                    }
             )
         }
     }
@@ -905,7 +952,7 @@ private fun ServersScreen(
 
     val locals = state.profiles.filter { it.source.isEmpty() }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 16.dp, end = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             PillBtn(p, "+ Сервер", primary = true, modifier = Modifier.weight(1f)) { showAddServer = true }
             PillBtn(p, "+ Подписка", primary = false, modifier = Modifier.weight(1f)) { showAddSub = true }
@@ -1192,7 +1239,7 @@ private fun RoutingScreen(
     var editingGroup by remember { mutableStateOf<RuleGroup?>(null) }
     var creatingNew by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 16.dp, end = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             PillBtn(p, "Домены (${parsed.groups.size})", primary = subTab == 0) { onSubTabChange(0) }
             PillBtn(p, "Приложения (${state.selectedApps.size})", primary = subTab == 1) { onSubTabChange(1) }
@@ -1588,7 +1635,7 @@ private fun LogsScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 16.dp, end = 16.dp)) {
         // Compact top bar: tabs + hide-added toggle
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
@@ -1628,7 +1675,7 @@ private fun LogsScreen(
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 10.dp + LocalBottomBarPadding.current)
+                contentPadding = PaddingValues(bottom = 10.dp)
             ) {
                 if (visibleDomains.isEmpty()) {
                     item {
@@ -1690,9 +1737,9 @@ private fun LogsScreen(
                 }
             }
 
-            // Thumb-friendly bottom action bar
+            // Thumb-friendly bottom action bar (strictly above floating BottomBar)
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = LocalBottomBarPadding.current + 12.dp),
                 shape = RoundedCornerShape(18.dp),
                 color = p.panel,
                 border = BorderStroke(1.dp, p.lineStrong),
@@ -1839,7 +1886,7 @@ private fun SettingsScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp + LocalBottomBarPadding.current)
+        contentPadding = PaddingValues(top = LocalTopBarPadding.current + 12.dp, bottom = LocalBottomBarPadding.current + 16.dp)
     ) {
         // Updates card
         item {
