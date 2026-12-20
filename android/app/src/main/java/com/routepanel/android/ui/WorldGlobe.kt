@@ -208,8 +208,8 @@ fun RealWorldGlobe(
         }
     ) {
         val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val radius = (minOf(size.width, size.height) * 0.42f * camZoom.toFloat()).coerceAtLeast(40f)
+        val cy = size.height * 0.44f
+        val radius = (minOf(size.width, size.height) * 0.44f * camZoom.toFloat()).coerceAtLeast(40f)
         val rotLonRad = camLon * DEG
         val rotLatRad = camLat * DEG
         val sinRLat = sin(rotLatRad)
@@ -218,13 +218,13 @@ fun RealWorldGlobe(
 
         // Soft atmospheric blue halo strictly while connected
         if (glowAlpha > 0.005f) {
-            val haloCenter = Offset(cx, cy + radius * 0.24f)
-            val haloRadius = radius * 1.48f
+            val haloCenter = Offset(cx, cy + radius * 0.30f)
+            val haloRadius = radius * 1.50f
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.22f else 0.16f) * glowAlpha),
-                    0.45f to Color(0xFF38BDF8).copy(alpha = (if (dark) 0.09f else 0.06f) * glowAlpha),
-                    0.78f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.025f else 0.015f) * glowAlpha),
+                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.20f else 0.14f) * glowAlpha),
+                    0.45f to Color(0xFF38BDF8).copy(alpha = (if (dark) 0.08f else 0.05f) * glowAlpha),
+                    0.78f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.02f else 0.015f) * glowAlpha),
                     1.0f to Color.Transparent,
                     center = haloCenter,
                     radius = haloRadius
@@ -321,18 +321,18 @@ fun RealWorldGlobe(
 
         // Subtle neutral sphere outline + soft lower horizon glow strictly while connected
         drawCircle(
-            color = if (dark) Color(0x18FFFFFF) else Color(0x1E0F172A),
+            color = if (dark) Color(0x1E94A3B8) else Color(0x1E0F172A),
             radius = radius,
             center = Offset(cx, cy),
             style = Stroke(width = 1.0f)
         )
         if (glowAlpha > 0.005f) {
-            val horizonCenter = Offset(cx, cy + radius * 0.85f)
-            val horizonRadius = radius * 0.95f
+            val horizonCenter = Offset(cx, cy + radius * 0.88f)
+            val horizonRadius = radius * 1.05f
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.16f else 0.11f) * glowAlpha),
-                    0.5f to Color(0xFF60A5FA).copy(alpha = (if (dark) 0.05f else 0.035f) * glowAlpha),
+                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.18f else 0.11f) * glowAlpha),
+                    0.48f to Color(0xFF60A5FA).copy(alpha = (if (dark) 0.06f else 0.035f) * glowAlpha),
                     1.0f to Color.Transparent,
                     center = horizonCenter,
                     radius = horizonRadius

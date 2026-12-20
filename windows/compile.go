@@ -366,11 +366,6 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			outbounds[0]["domain_resolver"] = primaryDNS
 		}
 	}
-	allowIPv6 := dns["strategy"] == "prefer_ipv6" && !(strings.EqualFold(general["ipv6"], "false") && s.Mode == "rules")
-	if s.Capture == "tun" && s.Mode != "direct" && !allowIPv6 {
-		// Prevent saved prefer_ipv4 from returning AAAA records over IPv4-only proxies in TUN mode.
-		dns["strategy"] = "ipv4_only"
-	}
 	if (s.Mode == "proxy" || (s.Mode == "rules" && selected != "")) && selected != "" {
 		servers, _ := dns["servers"].([]object)
 		hasRemote := false
@@ -390,15 +385,29 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			}
 			dns["final"] = "dns-remote"
 			defaultResolver = "dns-direct"
-		} else {
-			outbounds[0]["domain_resolver"] = defaultResolver
+		} else if !resolveWithRules || general["dns-server"] == "" || strings.EqualFold(strings.TrimSpace(general["dns-server"]), "system") {
+			dns["final"] = "dns-remote"
+			defaultResolver = "local"
+			if s.Capture == "tun" {
+				defaultResolver = "dns-direct"
+				hasDirect := false
+				for _, srv := range servers {
+					if srv["tag"] == "dns-direct" {
+						hasDirect = true
+						break
+					}
+				}
+				if !hasDirect {
+					servers = append(servers, object{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"})
+				}
+			}
 		}
 		dns["servers"] = servers
 	}
 	inbounds := []object{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port, "tcp_fast_open": true}}
 	route := object{"auto_detect_interface": s.Capture == "tun", "default_domain_resolver": defaultResolver, "final": "direct"}
 	rules := []object{
-		{"action": "sniff", "timeout": "300ms"},
+		{"inbound": []string{"tun-in"}, "action": "sniff", "timeout": "300ms"},
 		{"protocol": "dns", "action": "hijack-dns"},
 		{
 			"type":     "logical",
@@ -411,27 +420,17 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			},
 		},
 	}
-	if !allowIPv6 && (s.Capture == "tun" || s.Mode != "direct") {
+	if dns["strategy"] == "ipv4_only" && (s.Capture == "tun" || s.Mode != "direct") {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})
 	}
 	if s.Mode != "direct" && selected != "" {
 		rules = append(rules, object{"protocol": "quic", "action": "reject"})
 	}
 	if s.Capture == "tun" {
-		rules = append(rules, object{"port": []uint64{53}, "action": "hijack-dns"})
-		if s.Mode != "direct" && selected != "" {
-			rules = append(rules, object{"network": []string{"udp"}, "port": []uint64{443}, "action": "reject"})
-			if s.Mode == "proxy" {
-				for _, ob := range outbounds {
-					if ob["tag"] == selected && ob["type"] == "http" {
-						rules = append(rules, object{"network": []string{"udp"}, "action": "reject"})
-						break
-					}
-				}
-			}
+		addresses := []string{"172.31.252.1/30"}
+		if dns["strategy"] != "ipv4_only" && !(general["ipv6"] == "false" && s.Mode == "rules") {
+			addresses = append(addresses, "fdcb:672e:9ad1::1/126")
 		}
-		// Always capture both IPv4 and IPv6 into TUN so native ISP IPv6 cannot bypass reject rules.
-		addresses := []string{"172.31.252.1/30", "fdcb:672e:9ad1::1/126"}
 		stack := s.TUNStack
 		if !contains([]string{"mixed", "system", "gvisor"}, stack) {
 			stack = "system"
@@ -442,22 +441,13 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 		excludeSet := make(map[string]bool)
 		var excludeRoutes []string
-		tunAddr := netip.MustParseAddr("172.31.252.1")
-		tunDNS := netip.MustParseAddr("172.31.252.2")
 		addExclude := func(cidr string) {
-			if cidr == "" || excludeSet[cidr] {
-				return
+			if cidr != "" && !excludeSet[cidr] {
+				excludeSet[cidr] = true
+				excludeRoutes = append(excludeRoutes, cidr)
 			}
-			// Never exclude the TUN interface's own subnet/DNS IP (e.g. via 172.16.0.0/12).
-			if prefix, err := netip.ParsePrefix(cidr); err == nil {
-				if prefix.Contains(tunAddr) || prefix.Contains(tunDNS) {
-					return
-				}
-			}
-			excludeSet[cidr] = true
-			excludeRoutes = append(excludeRoutes, cidr)
 		}
-		for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "192.168.0.0/16", "169.254.0.0/16"} {
+		for _, cidr := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"} {
 			addExclude(cidr)
 		}
 		for _, p := range s.Profiles {
@@ -499,7 +489,6 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	}
 	if s.Mode == "rules" {
 		result.RouteIssues = append(result.RouteIssues, groupIssues...)
-		var skipDNSRules []object
 		if skip := general["skip-proxy"]; skip != "" {
 			for _, value := range splitOptions(skip) {
 				var match object
@@ -517,41 +506,50 @@ func compile(s state, port, apiPort int, secret string) compiled {
 					result.RouteIssues = append(result.RouteIssues, "Неподдерживаемое исключение skip-proxy")
 					continue
 				}
-				if match["domain"] != nil || match["domain_suffix"] != nil {
-					skipDNSRules = append(skipDNSRules, match)
-				}
 				match["action"], match["outbound"] = "route", "direct"
 				rules = append(rules, match)
 			}
 		}
 		remoteNames := strings.EqualFold(general["use-local-host-item-for-proxy"], "false")
 		dnsStrategy, _ := dns["strategy"].(string)
-		configRules, sets, issues, ruleWarnings := compileRules(routeLines, policy, &result.HTTP, remoteNames, resolveWithRules || selected != "", dnsStrategy)
-		if selected != "" {
-			var hostNames []string
-			if existing, ok := dns["rules"].([]object); ok {
-				for _, r := range existing {
-					if r["server"] == "config-hosts" {
-						if names, ok := r["domain"].([]string); ok {
-							hostNames = append(hostNames, names...)
-						}
-					}
+		configRules, sets, issues, ruleWarnings := compileRules(routeLines, policy, &result.HTTP, remoteNames, resolveWithRules, dnsStrategy)
+		if dns["final"] == "dns-remote" {
+			var directDomains, directSuffixes, directKeywords []string
+			for _, r := range configRules {
+				if r["action"] != "route" || r["outbound"] != "direct" {
+					continue
+				}
+				if v, ok := r["domain"].([]string); ok {
+					directDomains = append(directDomains, v...)
+				}
+				if v, ok := r["domain_suffix"].([]string); ok {
+					directSuffixes = append(directSuffixes, v...)
+				}
+				if v, ok := r["domain_keyword"].([]string); ok {
+					directKeywords = append(directKeywords, v...)
 				}
 			}
-			effectiveFinal, _ := route["final"].(string)
-			if n := len(configRules); n > 0 {
-				last := configRules[n-1]
-				if last["action"] == "route" && len(last) == 2 {
-					if ob, ok := last["outbound"].(string); ok && ob != "" {
-						effectiveFinal = ob
-					}
-				}
+			directTarget := defaultResolver
+			if directTarget == "" {
+				directTarget = "dns-direct"
 			}
-			directDNS := defaultResolver
-			if directDNS == "" {
-				directDNS = "local"
+			var extraDNS []object
+			if len(directDomains) > 0 {
+				extraDNS = append(extraDNS, object{"domain": directDomains, "action": "route", "server": directTarget})
 			}
-			buildSplitDNSRules(dns, hostNames, skipDNSRules, configRules, directDNS, effectiveFinal, s.Capture == "tun" && remoteNames, allowIPv6)
+			if len(directSuffixes) > 0 {
+				extraDNS = append(extraDNS, object{"domain_suffix": directSuffixes, "action": "route", "server": directTarget})
+			}
+			if len(directKeywords) > 0 {
+				extraDNS = append(extraDNS, object{"domain_keyword": directKeywords, "action": "route", "server": directTarget})
+			}
+			if len(extraDNS) > 0 {
+				existing, _ := dns["rules"].([]object)
+				dns["rules"] = append(existing, extraDNS...)
+			}
+		}
+		if s.Capture == "tun" && remoteNames {
+			useRemoteTUNNames(dns, configRules, !strings.EqualFold(general["ipv6"], "false"))
 		}
 		rules = append(rules, configRules...)
 		result.Sets = sets

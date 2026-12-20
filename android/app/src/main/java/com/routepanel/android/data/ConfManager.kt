@@ -261,13 +261,11 @@ object ConfManager {
         val rawRules = mutableListOf<JSONObject>()
         rawRules.add(JSONObject().put("action", "sniff").put("timeout", "300ms"))
         rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
-        rawRules.add(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
         rawRules.add(JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"))
         rawRules.add(JSONObject().put("ip_version", 6).put("action", "reject"))
         if (useRemoteDns) {
             // Reject QUIC (UDP 443) so YouTube/Chrome fall back to TCP/HTTPS through proxy without region leaks
             rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
-            rawRules.add(JSONObject().put("network", "udp").put("port", JSONArray().put(443)).put("action", "reject"))
             if (activeIsHttp && state.mode == "proxy") {
                 rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))
             }
@@ -279,20 +277,9 @@ object ConfManager {
             else -> if (activeNodeTag.isNotEmpty()) "proxy" else "direct"
         }
 
-        val dnsRulesList = mutableListOf<JSONObject>()
-        fun appendDnsRule(field: String, value: String, server: String) {
-            val prev = dnsRulesList.lastOrNull()
-            if (prev != null && prev.optString("server") == server && prev.has(field) && prev.length() == 3) {
-                prev.getJSONArray(field).put(value)
-                return
-            }
-            dnsRulesList.add(
-                JSONObject()
-                    .put(field, JSONArray().put(value))
-                    .put("action", "route")
-                    .put("server", server)
-            )
-        }
+        val directDomains = mutableListOf<String>()
+        val directSuffixes = mutableListOf<String>()
+        val directKeywords = mutableListOf<String>()
 
         if (state.mode == "rules") {
             val parsed = parse(state.confText)
@@ -311,13 +298,11 @@ object ConfManager {
                     finalOutbound = if (targetTag == "reject") "direct" else targetTag
                     break
                 }
-                if (useRemoteDns && targetTag != "reject") {
-                    val server = if (targetTag == "direct") "dns-direct" else "dns-remote"
+                if (targetTag == "direct") {
                     when (entry.kind) {
-                        "DOMAIN" -> appendDnsRule("domain", entry.value.lowercase(), server)
-                        "DOMAIN-SUFFIX" -> appendDnsRule("domain_suffix", entry.value.lowercase().trimStart('.'), server)
-                        "DOMAIN-KEYWORD" -> appendDnsRule("domain_keyword", entry.value.lowercase(), server)
-                        "DOMAIN-REGEX" -> appendDnsRule("domain_regex", entry.value, server)
+                        "DOMAIN" -> directDomains.add(entry.value.lowercase())
+                        "DOMAIN-SUFFIX" -> directSuffixes.add(entry.value.lowercase().trimStart('.'))
+                        "DOMAIN-KEYWORD" -> directKeywords.add(entry.value.lowercase())
                     }
                 }
                 val ruleObj = buildSingBoxRule(entry, targetTag) ?: continue
@@ -325,10 +310,19 @@ object ConfManager {
             }
         }
 
-        if (useRemoteDns && dnsRulesList.isNotEmpty()) {
-            dns.put("rules", JSONArray(dnsRulesList))
+        if (useRemoteDns && (directDomains.isNotEmpty() || directSuffixes.isNotEmpty() || directKeywords.isNotEmpty())) {
+            val dnsRules = JSONArray()
+            if (directDomains.isNotEmpty()) {
+                dnsRules.put(JSONObject().put("domain", JSONArray(directDomains)).put("action", "route").put("server", "dns-direct"))
+            }
+            if (directSuffixes.isNotEmpty()) {
+                dnsRules.put(JSONObject().put("domain_suffix", JSONArray(directSuffixes)).put("action", "route").put("server", "dns-direct"))
+            }
+            if (directKeywords.isNotEmpty()) {
+                dnsRules.put(JSONObject().put("domain_keyword", JSONArray(directKeywords)).put("action", "route").put("server", "dns-direct"))
+            }
+            dns.put("rules", dnsRules)
         }
-        dns.put("final", if (useRemoteDns && finalOutbound != "direct") "dns-remote" else "dns-direct")
 
         val compacted = compactRules(rawRules)
         val route = JSONObject()

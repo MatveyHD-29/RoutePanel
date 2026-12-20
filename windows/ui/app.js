@@ -2630,7 +2630,7 @@ function settings() {
     perf:{
       debugLog: Boolean(s.debugLog),
       disableHttpProxy: Boolean(s.disableHttpProxy),
-      dnsStrategy: s.dnsStrategy || "ipv4_only",
+      dnsStrategy: s.dnsStrategy || "prefer_ipv4",
       tunStack: s.tunStack || "mixed",
       tunMtu: Number(s.tunMtu) || 1400,
       ...patch
@@ -2638,7 +2638,7 @@ function settings() {
   }, current.running ? "Сохранено. Переподключите RoutePanel для применения." : "Настройки производительности сохранены");
   const dnsStrategy = select(
     {prefer_ipv4:"Сначала IPv4 (быстрее на Windows)",ipv4_only:"Только IPv4",prefer_ipv6:"Сначала IPv6"},
-    s.dnsStrategy || "ipv4_only",
+    s.dnsStrategy || "prefer_ipv4",
     value => savePerf({dnsStrategy:value})
   );
   const fastHttp = element("input");

@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -578,17 +579,17 @@ private fun HomeScreen(
         Column(
             modifier = mod,
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
         ) {
-            // Frosted glass server selector pill
+            // Frosted glass server selector pill floating over globe lower hemisphere
             RpGlassPill(
                 p = p,
-                color = p.glassBg,
-                borderColor = p.glassBorder,
+                color = if (p.isDark) Color(0xCC141A26) else p.glassBg,
+                borderColor = if (p.isDark) Color(0x2EFFFFFF) else p.glassBorder,
                 onClick = onOpenServers
             ) {
                 Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -600,7 +601,7 @@ private fun HomeScreen(
                     )
                     Text(
                         active?.name ?: "Выберите сервер",
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = p.ink,
                         maxLines = 1,
@@ -608,64 +609,65 @@ private fun HomeScreen(
                     )
                     if (active != null) {
                         Text("·", fontSize = 13.sp, color = p.muted.copy(alpha = 0.7f))
-                        Text(active.shortProto, fontSize = 12.sp, color = p.muted, fontWeight = FontWeight.Medium)
+                        Text(active.shortProto, fontSize = 12.5.sp, color = p.muted, fontWeight = FontWeight.Medium)
                     }
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = p.muted)
                 }
             }
 
-            // Soft glowing blue power button (glow strictly while connected)
+            // Soft glowing blue power button (glow strictly while connected, unclipped via drawBehind)
+            val btnBrush = when {
+                runtime.connected -> Brush.verticalGradient(
+                    listOf(Color(0xFF4F94FF), Color(0xFF2563EB))
+                )
+                runtime.connecting -> Brush.verticalGradient(
+                    listOf(Color(0xFF60A5FA).copy(alpha = 0.75f), Color(0xFF2563EB).copy(alpha = 0.85f))
+                )
+                p.isDark -> Brush.verticalGradient(
+                    listOf(Color(0xFF252D3D), Color(0xFF171D28))
+                )
+                else -> Brush.verticalGradient(
+                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                )
+            }
+            val btnBorder = when {
+                runtime.connected -> Color(0x6693C5FD)
+                runtime.connecting -> Color(0x5560A5FA)
+                else -> p.glassBorder
+            }
             Box(
-                modifier = Modifier.size(134.dp),
+                modifier = Modifier
+                    .padding(vertical = 4.dp)
+                    .size(86.dp)
+                    .drawBehind {
+                        if (glowAlpha > 0.005f) {
+                            val glowRadius = size.minDimension * 1.15f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to Color(0xFF3B82F6).copy(alpha = 0.24f * glowAlpha),
+                                    0.45f to Color(0xFF3B82F6).copy(alpha = 0.11f * glowAlpha),
+                                    0.78f to Color(0xFF60A5FA).copy(alpha = 0.03f * glowAlpha),
+                                    1.0f to Color.Transparent,
+                                    center = center,
+                                    radius = glowRadius
+                                ),
+                                radius = glowRadius,
+                                center = center
+                            )
+                        }
+                    }
+                    .clip(CircleShape)
+                    .background(btnBrush)
+                    .border(1.2.dp, btnBorder, CircleShape)
+                    .clickable(onClick = onToggleConnect),
                 contentAlignment = Alignment.Center
             ) {
-                if (glowAlpha > 0.005f) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                0.0f to Color(0xFF3B82F6).copy(alpha = 0.24f * glowAlpha),
-                                0.45f to Color(0xFF3B82F6).copy(alpha = 0.11f * glowAlpha),
-                                0.76f to Color(0xFF60A5FA).copy(alpha = 0.03f * glowAlpha),
-                                1.0f to Color.Transparent
-                            )
-                        )
-                    }
-                }
-                val btnBrush = when {
-                    runtime.connected -> Brush.verticalGradient(
-                        listOf(Color(0xFF4F94FF), Color(0xFF2563EB))
-                    )
-                    runtime.connecting -> Brush.verticalGradient(
-                        listOf(Color(0xFF60A5FA).copy(alpha = 0.75f), Color(0xFF2563EB).copy(alpha = 0.85f))
-                    )
-                    p.isDark -> Brush.verticalGradient(
-                        listOf(Color(0xFF252D3D), Color(0xFF171D28))
-                    )
-                    else -> Brush.verticalGradient(
-                        listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                    )
-                }
-                val btnBorder = when {
-                    runtime.connected -> Color(0x5593C5FD)
-                    runtime.connecting -> Color(0x6660A5FA)
-                    else -> p.glassBorder
-                }
-                Box(
-                    modifier = Modifier
-                        .size(78.dp)
-                        .clip(CircleShape)
-                        .background(btnBrush)
-                        .border(1.2.dp, btnBorder, CircleShape)
-                        .clickable(onClick = onToggleConnect),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Outlined.PowerSettingsNew,
-                        contentDescription = "Питание",
-                        modifier = Modifier.size(32.dp),
-                        tint = Color.White
-                    )
-                }
+                Icon(
+                    Icons.Outlined.PowerSettingsNew,
+                    contentDescription = "Питание",
+                    modifier = Modifier.size(34.dp),
+                    tint = if (runtime.connected) Color(0xFFE0F2FE) else Color.White
+                )
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -675,7 +677,7 @@ private fun HomeScreen(
                         runtime.connecting -> "Подключение…"
                         else -> "Отключено"
                     },
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (runtime.connected) Color(0xFF60A5FA) else p.ink
                 )
@@ -688,7 +690,7 @@ private fun HomeScreen(
                         append("  ·  ↓ ").append(formatSpeedMbps(runtime.downMbps))
                         append("  ·  ↑ ").append(formatSpeedMbps(runtime.upMbps))
                     },
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     color = p.muted
                 )
             }
@@ -699,7 +701,7 @@ private fun HomeScreen(
                 options = listOf("rules" to "По правилам", "proxy" to "Всё через VPN"),
                 selectedKey = if (state.mode == "proxy") "proxy" else "rules",
                 onSelect = onSelectMode,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
             )
         }
     }
@@ -715,14 +717,20 @@ private fun HomeScreen(
             controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
         }
     } else {
-        // Compact phone: zero-scroll vertical layout with globe & frosted glass controls
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            globeBlock(Modifier.fillMaxWidth().weight(1f))
-            controlsBlock(Modifier.fillMaxWidth())
+        // Phone: full-bleed globe behind floating glass server pill & horizon-straddling power button
+        Box(modifier = Modifier.fillMaxSize()) {
+            globeBlock(
+                Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.72f)
+                    .align(Alignment.TopCenter)
+            )
+            controlsBlock(
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 18.dp, vertical = 6.dp)
+            )
         }
     }
 }

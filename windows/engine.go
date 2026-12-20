@@ -209,9 +209,8 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 	}
 	if exp, ok := compiled.Config["experimental"].(object); ok {
 		exp["cache_file"] = object{
-			"enabled":      true,
-			"path":         cacheFile,
-			"store_fakeip": true,
+			"enabled": true,
+			"path":    cacheFile,
 		}
 	}
 	configFile := filepath.Join(e.dir, "config.json")
