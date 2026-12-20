@@ -4,8 +4,9 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -13,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -36,7 +38,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -55,6 +62,8 @@ import com.routepanel.android.data.*
 import com.routepanel.android.vpn.RoutePanelVpnService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private val LocalBottomBarPadding = compositionLocalOf { 0.dp }
 
 @Composable
 fun RoutePanelApp(
@@ -191,7 +200,15 @@ fun RoutePanelApp(
     }
 
     RoutePanelTheme(darkTheme = p.isDark) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(p.page)) {
+        var rootTopY by remember { mutableFloatStateOf(0f) }
+        var powerBtnCenterYInRoot by remember { mutableFloatStateOf(-1f) }
+        val globeController = remember { GlobeController() }
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .background(p.page)
+                .onGloballyPositioned { rootTopY = it.positionInRoot().y }
+        ) {
         val isWide = maxWidth >= 600.dp
         val isHomeTab = tab == 0
         var scaffoldBottomPadding by remember { mutableStateOf(0.dp) }
@@ -213,6 +230,8 @@ fun RoutePanelApp(
             isHomeTab = isHomeTab,
             isWide = isWide,
             horizonFromBottom = if (isWide) null else 173.dp + scaffoldBottomPadding,
+            exactHorizonYInRootPx = if (!isWide && powerBtnCenterYInRoot > 0f) (powerBtnCenterYInRoot - rootTopY) else null,
+            controller = globeController,
             repository = repository,
             modifier = Modifier.fillMaxSize()
         )
@@ -311,7 +330,8 @@ fun RoutePanelApp(
             }
         ) { padding ->
             scaffoldBottomPadding = padding.calculateBottomPadding()
-            Row(Modifier.fillMaxSize().padding(padding)) {
+            CompositionLocalProvider(LocalBottomBarPadding provides scaffoldBottomPadding) {
+            Row(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
                 if (isWide) {
                     Box(
                         modifier = Modifier
@@ -380,6 +400,8 @@ fun RoutePanelApp(
                                 pings = pings,
                                 isWide = isWide,
                                 repository = repository,
+                                globeController = globeController,
+                                onPowerButtonCenterY = { powerBtnCenterYInRoot = it },
                                 onToggleConnect = {
                                     if (runtime.connected || runtime.connecting) {
                                         onRequestDisconnect()
@@ -448,6 +470,7 @@ fun RoutePanelApp(
                     }
                 }
             }
+            }
         }
         // Top-center floating pill toast (matches Windows v2.0+)
         SnackbarHost(
@@ -503,6 +526,8 @@ private fun SharedGlobeBackdrop(
     isHomeTab: Boolean,
     isWide: Boolean,
     horizonFromBottom: Dp?,
+    exactHorizonYInRootPx: Float? = null,
+    controller: GlobeController? = null,
     repository: AppRepository? = null,
     modifier: Modifier = Modifier
 ) {
@@ -559,25 +584,33 @@ private fun SharedGlobeBackdrop(
     val inPreview = LocalInspectionMode.current
     val animatedBgProgress by animateFloatAsState(
         targetValue = if (isHomeTab) 0f else 1f,
-        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
         label = "globe_tab_bg"
     )
     val bgProgress = if (inPreview) (if (isHomeTab) 0f else 1f) else animatedBgProgress
-    val shiftFraction = if (runtime.connected) 0.56f else 0.44f
 
     BoxWithConstraints(modifier = modifier) {
         val extraTop = 120.dp
+        val extraTopPx = with(LocalDensity.current) { extraTop.toPx() }
         Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .requiredHeight(maxHeight + extraTop)
+                .fillMaxSize()
+                .layout { measurable, constraints ->
+                    val extraPx = extraTop.roundToPx()
+                    val h = constraints.maxHeight + extraPx
+                    val placeable = measurable.measure(
+                        constraints.copy(minHeight = h, maxHeight = h)
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(0, -extraPx)
+                    }
+                }
                 .graphicsLayer {
                     val scale = 1f + 0.10f * bgProgress
                     scaleX = scale
                     scaleY = scale
                     alpha = 1f - 0.60f * bgProgress
-                    translationY = (size.height - extraTop.toPx()) * shiftFraction * bgProgress
+                    translationY = (size.height - extraTopPx) * 0.34f * bgProgress
                     translationX = if (isWide) -size.width * 0.16f * (1f - bgProgress) else 0f
                 }
         ) {
@@ -591,8 +624,9 @@ private fun SharedGlobeBackdrop(
                 idleNodes = idleNodes,
                 secondaryNodes = secondaryNodes,
                 horizonFromBottom = horizonFromBottom,
-                interactive = isHomeTab,
-                paused = !isHomeTab,
+                horizonYFromTopPx = exactHorizonYInRootPx?.let { it + extraTopPx },
+                interactive = isHomeTab && controller == null,
+                controller = controller,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -608,6 +642,8 @@ private fun HomeScreen(
     pings: Map<String, String>,
     isWide: Boolean,
     repository: AppRepository? = null,
+    globeController: GlobeController? = null,
+    onPowerButtonCenterY: (Float) -> Unit = {},
     onToggleConnect: () -> Unit,
     onSelectMode: (String) -> Unit,
     onOpenServers: () -> Unit
@@ -707,6 +743,9 @@ private fun HomeScreen(
                 modifier = Modifier
                     .padding(vertical = 4.dp)
                     .size(78.dp)
+                    .onGloballyPositioned { coords ->
+                        onPowerButtonCenterY(coords.positionInRoot().y + coords.size.height * 0.5f)
+                    }
                     .drawBehind {
                         if (glowAlpha > 0.005f) {
                             val glowRadius = size.minDimension * 0.5f + 22.dp.toPx()
@@ -773,6 +812,20 @@ private fun HomeScreen(
         }
     }
 
+    val dragMod = if (globeController != null) {
+        Modifier.pointerInput(globeController) {
+            detectDragGestures(
+                onDragStart = { globeController.setDragging(true) },
+                onDragEnd = { globeController.setDragging(false) },
+                onDragCancel = { globeController.setDragging(false) },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    globeController.dragBy(dragAmount.x, dragAmount.y)
+                }
+            )
+        }
+    } else Modifier
+
     if (isWide) {
         // Two-pane balanced layout for unfolded Fold / tablet screens (globe sits in shared backdrop on the left)
         Row(
@@ -780,17 +833,18 @@ private fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f).fillMaxHeight().then(dragMod))
             controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
         }
     } else {
         // Phone: floating glass server pill & horizon-straddling power button over shared globe backdrop
-        Box(modifier = Modifier.fillMaxSize()) {
+        val bottomBarPad = LocalBottomBarPadding.current
+        Box(modifier = Modifier.fillMaxSize().then(dragMod)) {
             controlsBlock(
                 Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                    .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 6.dp + bottomBarPad)
             )
         }
     }
@@ -878,7 +932,7 @@ private fun ServersScreen(
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(7.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
+            contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarPadding.current)
         ) {
             if (locals.isNotEmpty()) {
                 item {
@@ -1162,7 +1216,7 @@ private fun RoutingScreen(
             return
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarPadding.current)) {
             if (parsed.groups.isEmpty()) {
                 item {
                     Text(
@@ -1430,7 +1484,7 @@ private fun AppsRoutingSection(
             modifier = Modifier.fillMaxWidth()
         )
 
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarPadding.current)) {
             items(filtered, key = { it.pkg }) { app ->
                 val checked = app.pkg in state.selectedApps
                 val toggle = {
@@ -1574,7 +1628,7 @@ private fun LogsScreen(
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 10.dp)
+                contentPadding = PaddingValues(bottom = 10.dp + LocalBottomBarPadding.current)
             ) {
                 if (visibleDomains.isEmpty()) {
                     item {
@@ -1708,7 +1762,7 @@ private fun LogsScreen(
                 }
             }
         } else {
-            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarPadding.current)) {
                 items(runtime.logs.reversed()) { line ->
                     Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
                 }
@@ -1785,7 +1839,7 @@ private fun SettingsScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 12.dp)
+        contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp + LocalBottomBarPadding.current)
     ) {
         // Updates card
         item {
@@ -2180,6 +2234,25 @@ fun BackgroundTabGlobePreview() {
                             Text("2.26.11.33:3128 #${idx + 1}", color = p.ink, fontWeight = FontWeight.SemiBold)
                             Text("119 мс", color = p.accent, fontSize = 13.sp)
                         }
+                    }
+                }
+            }
+            // Mock floating BottomBar to verify connected country clears the dock
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                RpGlassPill(
+                    p = p,
+                    modifier = Modifier.fillMaxWidth().height(64.dp),
+                    shape = RoundedCornerShape(30.dp),
+                    color = p.glassDockBg,
+                    borderColor = p.glassBorder
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Главная · Серверы · Правила · Домены · Настройки", fontSize = 11.sp, color = p.muted)
                     }
                 }
             }

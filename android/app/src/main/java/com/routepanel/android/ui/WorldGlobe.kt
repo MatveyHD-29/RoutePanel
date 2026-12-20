@@ -90,6 +90,19 @@ private fun lerpAngle(a: Double, b: Double, t: Double): Double {
     return a + d * t
 }
 
+class GlobeController {
+    internal var onDragDelta: ((Float, Float) -> Unit)? = null
+    internal var onDraggingChanged: ((Boolean) -> Unit)? = null
+
+    fun setDragging(dragging: Boolean) {
+        onDraggingChanged?.invoke(dragging)
+    }
+
+    fun dragBy(dx: Float, dy: Float) {
+        onDragDelta?.invoke(dx, dy)
+    }
+}
+
 @Composable
 fun RealWorldGlobe(
     connected: Boolean,
@@ -101,8 +114,9 @@ fun RealWorldGlobe(
     idleNodes: List<GlobeNode> = emptyList(),
     secondaryNodes: List<GlobeNode> = emptyList(),
     horizonFromBottom: Dp? = null,
+    horizonYFromTopPx: Float? = null,
     interactive: Boolean = true,
-    paused: Boolean = false,
+    controller: GlobeController? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -142,24 +156,46 @@ fun RealWorldGlobe(
         if (countries.isEmpty()) countries = WorldMapStore.load(context)
     }
 
-    LaunchedEffect(connected, targetLat, targetLon, dragging, isResumed, paused) {
-        if (paused) {
-            dragging = false
-            return@LaunchedEffect
+    DisposableEffect(controller) {
+        if (controller != null) {
+            controller.onDraggingChanged = { isDragging ->
+                if (!isConnectedLatest) dragging = isDragging
+            }
+            controller.onDragDelta = { dx, dy ->
+                if (!isConnectedLatest) {
+                    idleLon -= dx * 0.28
+                    idleLat = (idleLat + dy * 0.22).coerceIn(-55.0, 65.0)
+                    camLon = idleLon
+                    camLat = idleLat
+                }
+            }
         }
+        onDispose {
+            if (controller != null) {
+                controller.onDraggingChanged = null
+                controller.onDragDelta = null
+            }
+        }
+    }
+
+    var swayPhase by remember { mutableDoubleStateOf(0.0) }
+    LaunchedEffect(connected, targetLat, targetLon, dragging, isResumed) {
         if (!isResumed) return@LaunchedEffect
         while (true) {
-            delay(33) // ~30 FPS only while visible & animating
+            delay(33) // ~30 FPS while app is in foreground; pauses only on ON_PAUSE/ON_STOP
             if (wasConnected && !connected) {
                 idleLon = camLon
                 idleLat = camLat
             }
             wasConnected = connected
             if (!connected && !dragging) {
-                idleLon = (idleLon + 0.18) % 360.0
+                idleLon = (idleLon + 0.22) % 360.0
             }
-            val destLon = if (connected) targetLon else idleLon
-            val destLat = if (connected) targetLat else idleLat
+            swayPhase = (swayPhase + 0.015) % (Math.PI * 2.0)
+            val swayLon = if (connected) sin(swayPhase) * 3.2 else 0.0
+            val swayLat = if (connected) cos(swayPhase * 0.7) * 1.1 else 0.0
+            val destLon = if (connected) targetLon + swayLon else idleLon
+            val destLat = if (connected) (targetLat + swayLat).coerceIn(-65.0, 75.0) else idleLat
             val destZoom = if (connected) 1.95 else 1.0
             val destMix = if (connected) 1.0 else 0.0
 
@@ -167,17 +203,6 @@ fun RealWorldGlobe(
             camLat += (destLat - camLat) * 0.14
             camZoom += (destZoom - camZoom) * 0.12
             connectMix += (destMix - connectMix) * 0.14
-
-            if (connected && !dragging) {
-                val dLon = abs(lerpAngle(camLon, destLon, 1.0) - camLon)
-                if (dLon < 0.05 && abs(destLat - camLat) < 0.05 && abs(destZoom - camZoom) < 0.005 && abs(destMix - connectMix) < 0.005) {
-                    camLon = destLon
-                    camLat = destLat
-                    camZoom = destZoom
-                    connectMix = destMix
-                    break // Stop redrawing when static connected
-                }
-            }
         }
     }
 
@@ -226,8 +251,12 @@ fun RealWorldGlobe(
     Canvas(modifier = canvasModifier) {
         val cx = size.width * 0.5f
         val radius = (minOf(size.width, size.height) * 0.44f * camZoom.toFloat()).coerceAtLeast(40f)
-        val cy = if (horizonFromBottom != null) {
-            val horizonY = size.height - horizonFromBottom.toPx()
+        val horizonY = when {
+            horizonYFromTopPx != null -> horizonYFromTopPx
+            horizonFromBottom != null -> size.height - horizonFromBottom.toPx()
+            else -> null
+        }
+        val cy = if (horizonY != null) {
             val idleCy = (horizonY - 70.dp.toPx()) * 0.5f
             val connectedCy = horizonY - radius
             idleCy + (connectedCy - idleCy) * connectMix.toFloat().coerceIn(0f, 1f)
