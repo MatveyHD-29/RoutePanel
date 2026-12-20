@@ -39,8 +39,10 @@ class RoutePanelVpnService : VpnService() {
         const val ACTION_STOP = "com.routepanel.android.STOP"
         const val ACTION_SWITCH_PROXY = "com.routepanel.android.SWITCH_PROXY"
         const val ACTION_CLEAR_DOMAINS = "com.routepanel.android.CLEAR_DOMAINS"
+        const val ACTION_TOGGLE_DOMAIN_RECORD = "com.routepanel.android.TOGGLE_DOMAIN_RECORD"
         const val ACTION_RESTORE_NOTIFICATION = "com.routepanel.android.RESTORE_NOTIFICATION"
         const val EXTRA_NODE_TAG = "node_tag"
+        const val EXTRA_RECORDING = "recording"
         private const val CHANNEL_ID = "routepanel_vpn"
         private const val NOTIF_ID = 1001
 
@@ -82,6 +84,15 @@ class RoutePanelVpnService : VpnService() {
                 runCatching { context.startService(intent) }
             }
         }
+
+        fun setDomainRecording(context: Context, enabled: Boolean) {
+            if (!_runtime.value.connected) return
+            _runtime.value = _runtime.value.copy(recordingDomains = enabled)
+            val intent = Intent(context, RoutePanelVpnService::class.java)
+                .setAction(ACTION_TOGGLE_DOMAIN_RECORD)
+                .putExtra(EXTRA_RECORDING, enabled)
+            runCatching { context.startService(intent) }
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -89,9 +100,14 @@ class RoutePanelVpnService : VpnService() {
     private var coreProcess: Process? = null
     private var pollJob: Job? = null
     private var trafficJob: Job? = null
+    private var startJob: Job? = null
     private var netReconnectJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkLock = Any()
+    private val availableUnderlyingNetworks = linkedSetOf<Network>()
     @Volatile private var activeUnderlyingNetwork: Network? = null
+    @Volatile private var underlyingNetworkLost = false
+    @Volatile private var networkWatcherRegisteredAtMs = 0L
     @Volatile private var liveDownMbps = 0.0
     @Volatile private var liveUpMbps = 0.0
     @Volatile private var totalDownBytes = 0L
@@ -101,6 +117,7 @@ class RoutePanelVpnService : VpnService() {
     private var apiPort = 0
     private var apiSecret = ""
     @Volatile private var lastNotifText = "Подключено"
+    @Volatile private var recordingDomains = false
     private val logLines = ArrayDeque<String>(400)
     private val domainHits = linkedMapOf<String, Pair<String, Int>>()
     private val logHostRegex = Regex("""inbound(?: packet)? connection to ([a-zA-Z0-9.-]+):\d+""")
@@ -109,6 +126,9 @@ class RoutePanelVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                recordingDomains = false
+                startJob?.cancel()
+                startJob = null
                 scope.launch {
                     stopVpnInternal()
                     val logsSnap = synchronized(logLines) { logLines.toList() }
@@ -129,6 +149,12 @@ class RoutePanelVpnService : VpnService() {
                 synchronized(domainHits) { domainHits.clear() }
                 _runtime.value = _runtime.value.copy(recordedDomains = emptyList())
             }
+            ACTION_TOGGLE_DOMAIN_RECORD -> {
+                val enabled = intent.getBooleanExtra(EXTRA_RECORDING, false)
+                recordingDomains = enabled
+                _runtime.value = _runtime.value.copy(recordingDomains = enabled)
+                return START_STICKY
+            }
             ACTION_RESTORE_NOTIFICATION -> {
                 if (_runtime.value.connected || _runtime.value.connecting) {
                     val mgr = getSystemService(NotificationManager::class.java)
@@ -138,18 +164,27 @@ class RoutePanelVpnService : VpnService() {
             }
             else -> {
                 startForeground(NOTIF_ID, buildNotification("Подключение…"))
-                scope.launch { startVpn() }
+                launchStartVpn()
             }
         }
         return START_NOT_STICKY
     }
 
+    private fun launchStartVpn() {
+        startJob?.cancel()
+        startJob = scope.launch { startVpn() }
+    }
+
     override fun onDestroy() {
+        startJob?.cancel()
+        startJob = null
         scope.launch { stopVpnInternal() }
         super.onDestroy()
     }
 
     override fun onRevoke() {
+        startJob?.cancel()
+        startJob = null
         scope.launch {
             stopVpnInternal()
             withContext(Dispatchers.Main) {
@@ -171,128 +206,142 @@ class RoutePanelVpnService : VpnService() {
         _runtime.value = RuntimeState(connecting = true)
         notifyExternalUi()
         try {
-            val repo = AppRepository(applicationContext)
-            val state = repo.state.value
-            val proxyPort = freePort()
-            apiPort = freePort()
-            apiSecret = UUID.randomUUID().toString().replace("-", "")
+            withTimeout(20_000L) {
+                val repo = AppRepository(applicationContext)
+                val state = repo.state.value
+                val proxyPort = freePort()
+                apiPort = freePort()
+                apiSecret = UUID.randomUUID().toString().replace("-", "")
 
-            val cacheDbFile = File(filesDir, "cache.db")
-            listOf("", "-wal", "-shm").forEach { runCatching { File(cacheDbFile.absolutePath + it).delete() } }
-            val cacheDb = cacheDbFile.absolutePath
-            val configJson = ConfManager.compileSingBoxConfig(state, proxyPort, apiPort, apiSecret, cacheDb)
-            val configFile = File(filesDir, "sing-box-config.json")
-            configFile.writeText(configJson.toString(2))
+                val cacheDbFile = File(filesDir, "cache.db")
+                listOf("", "-wal", "-shm").forEach { runCatching { File(cacheDbFile.absolutePath + it).delete() } }
+                val cacheDb = cacheDbFile.absolutePath
+                val configJson = ConfManager.compileSingBoxConfig(state, proxyPort, apiPort, apiSecret, cacheDb)
+                val configFile = File(filesDir, "sing-box-config.json")
+                configFile.writeText(configJson.toString(2))
 
-            val sbBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
-            if (!sbBin.exists()) error("Не найдено ядро libsingbox.so")
+                val sbBin = File(applicationInfo.nativeLibraryDir, "libsingbox.so")
+                if (!sbBin.exists()) error("Не найдено ядро libsingbox.so")
 
-            val pb = ProcessBuilder(sbBin.absolutePath, "run", "-c", configFile.absolutePath)
-                .directory(filesDir)
-                .redirectErrorStream(true)
-            pb.environment()["GOGC"] = "25"
-            pb.environment()["GOMEMLIMIT"] = "40MiB"
-            val proc = pb.start()
-            coreProcess = proc
+                val pb = ProcessBuilder(sbBin.absolutePath, "run", "-c", configFile.absolutePath)
+                    .directory(filesDir)
+                    .redirectErrorStream(true)
+                pb.environment()["GOGC"] = "25"
+                pb.environment()["GOMEMLIMIT"] = "40MiB"
+                val proc = pb.start()
+                coreProcess = proc
 
-            scope.launch {
-                runCatching {
-                    proc.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { rawLine ->
-                            val line = rawLine.replace(Regex("\u001B\\[[0-9;]*m"), "")
-                            synchronized(logLines) {
-                                if (logLines.size >= 350) logLines.removeFirst()
-                                logLines.addLast(line)
-                            }
-                            logHostRegex.find(line)?.groupValues?.getOrNull(1)?.lowercase()?.let { h ->
-                                if (h.contains('.') && !h.all { it.isDigit() || it == '.' }) {
-                                    synchronized(domainHits) {
-                                        val prev = domainHits[h]
-                                        domainHits[h] = (prev?.first ?: "PROXY") to ((prev?.second ?: 0) + 1)
-                                        if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
+                scope.launch {
+                    runCatching {
+                        proc.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach { rawLine ->
+                                val line = rawLine.replace(Regex("\u001B\\[[0-9;]*m"), "")
+                                synchronized(logLines) {
+                                    if (logLines.size >= 350) logLines.removeFirst()
+                                    logLines.addLast(line)
+                                }
+                                if (recordingDomains) {
+                                    logHostRegex.find(line)?.groupValues?.getOrNull(1)?.lowercase()?.let { h ->
+                                        if (h.contains('.') && !h.all { it.isDigit() || it == '.' }) {
+                                            synchronized(domainHits) {
+                                                val prev = domainHits[h]
+                                                domainHits[h] = (prev?.first ?: "PROXY") to ((prev?.second ?: 0) + 1)
+                                                if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            var ready = false
-            for (i in 0 until 40) {
-                if (!proc.isAlive) break
-                if (callClashGet("/version") != null) {
-                    ready = true
-                    break
+                var ready = false
+                for (i in 0 until 40) {
+                    if (!proc.isAlive) break
+                    if (callClashGet("/version") != null) {
+                        ready = true
+                        break
+                    }
+                    delay(120)
                 }
-                delay(120)
-            }
-            if (!ready) {
-                val tail = synchronized(logLines) { logLines.takeLast(4).joinToString("\n") }
-                error("Ядро не запустилось: $tail")
-            }
+                if (!ready) {
+                    val tail = synchronized(logLines) { logLines.takeLast(4).joinToString("\n") }
+                    error("Ядро не запустилось: $tail")
+                }
 
-            val builder = Builder()
-                .setSession("RoutePanel")
-                .setMtu(1400)
-                .addAddress("10.10.10.2", 30)
-                .addRoute("0.0.0.0", 0)
-                .addAddress("fdfe:dcba:9876::1", 126)
-                .addRoute("::", 0)
-                .addDnsServer("1.1.1.1")
-                .addDnsServer("8.8.8.8")
+                val builder = Builder()
+                    .setSession("RoutePanel")
+                    .setMtu(1400)
+                    .addAddress("10.10.10.2", 30)
+                    .addRoute("0.0.0.0", 0)
+                    .addAddress("fdfe:dcba:9876::1", 126)
+                    .addRoute("::", 0)
+                    .addDnsServer("1.1.1.1")
+                    .addDnsServer("8.8.8.8")
 
-            // Per-app split tunneling
-            when {
-                state.appFilterMode == "only" && state.selectedApps.isNotEmpty() -> {
-                    for (pkg in state.selectedApps) {
-                        if (pkg != packageName) runCatching { builder.addAllowedApplication(pkg) }
+                // Per-app split tunneling
+                when {
+                    state.appFilterMode == "only" && state.selectedApps.isNotEmpty() -> {
+                        for (pkg in state.selectedApps) {
+                            if (pkg != packageName) runCatching { builder.addAllowedApplication(pkg) }
+                        }
+                    }
+                    state.appFilterMode == "bypass" && state.selectedApps.isNotEmpty() -> {
+                        runCatching { builder.addDisallowedApplication(packageName) }
+                        for (pkg in state.selectedApps) {
+                            if (pkg != packageName) runCatching { builder.addDisallowedApplication(pkg) }
+                        }
+                    }
+                    else -> {
+                        runCatching { builder.addDisallowedApplication(packageName) }
                     }
                 }
-                state.appFilterMode == "bypass" && state.selectedApps.isNotEmpty() -> {
-                    runCatching { builder.addDisallowedApplication(packageName) }
-                    for (pkg in state.selectedApps) {
-                        if (pkg != packageName) runCatching { builder.addDisallowedApplication(pkg) }
-                    }
-                }
-                else -> {
-                    runCatching { builder.addDisallowedApplication(packageName) }
-                }
+
+                val tun = builder.establish() ?: error("Не удалось создать VPN-интерфейс")
+                tunInterface = tun
+
+                val tproxyConf = File(filesDir, "tproxy.yml")
+                tproxyConf.writeText(
+                    """
+                    tunnel:
+                      mtu: 1400
+                    socks5:
+                      port: $proxyPort
+                      address: 127.0.0.1
+                      udp: 'udp'
+                    misc:
+                      task-stack-size: 81920
+                      connect-timeout: 5000
+                      read-write-timeout: 60000
+                      log-level: warn
+                    """.trimIndent() + "\n"
+                )
+                TProxyService.TProxyStartService(tproxyConf.absolutePath, tun.fd)
+                tproxyStarted = true
+
+                registerNetworkWatcher()
+                val activeName = state.profiles.find { it.id == state.activeProfileId }?.name ?: "RoutePanel"
+                updateNotification("Подключено · $activeName")
+                val started = System.currentTimeMillis()
+                _runtime.value = RuntimeState(connected = true, connecting = false, startedAtMs = started, recordingDomains = recordingDomains)
+                notifyExternalUi()
+                startTrafficStream(started)
+                startTelemetryPoll(started)
             }
-
-            val tun = builder.establish() ?: error("Не удалось создать VPN-интерфейс")
-            tunInterface = tun
-
-            val tproxyConf = File(filesDir, "tproxy.yml")
-            tproxyConf.writeText(
-                """
-                tunnel:
-                  mtu: 1400
-                socks5:
-                  port: $proxyPort
-                  address: 127.0.0.1
-                  udp: 'udp'
-                misc:
-                  task-stack-size: 81920
-                  connect-timeout: 5000
-                  read-write-timeout: 60000
-                  log-level: warn
-                """.trimIndent() + "\n"
-            )
-            TProxyService.TProxyStartService(tproxyConf.absolutePath, tun.fd)
-            tproxyStarted = true
-
-            registerNetworkWatcher()
-            val activeName = state.profiles.find { it.id == state.activeProfileId }?.name ?: "RoutePanel"
-            updateNotification("Подключено · $activeName")
-            val started = System.currentTimeMillis()
-            _runtime.value = RuntimeState(connected = true, connecting = false, startedAtMs = started)
-            notifyExternalUi()
-            startTrafficStream(started)
-            startTelemetryPoll(started)
+        } catch (e: TimeoutCancellationException) {
+            stopVpnInternal()
+            withContext(NonCancellable + Dispatchers.Main) {
+                _runtime.value = RuntimeState(connected = false, connecting = false, error = "Превышено время ожидания подключения")
+                notifyExternalUi()
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             stopVpnInternal()
-            withContext(Dispatchers.Main) {
+            withContext(NonCancellable + Dispatchers.Main) {
                 _runtime.value = RuntimeState(connected = false, connecting = false, error = e.message ?: "Ошибка подключения")
                 notifyExternalUi()
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -301,28 +350,106 @@ class RoutePanelVpnService : VpnService() {
         }
     }
 
+    private fun networkPriority(cm: ConnectivityManager, network: Network): Int {
+        val caps = cm.getNetworkCapabilities(network) ?: return 0
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 3
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 2
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+            else -> 0
+        }
+    }
+
+    private fun scheduleNetworkReconnect() {
+        netReconnectJob?.cancel()
+        netReconnectJob = scope.launch {
+            delay(2000L)
+            if (_runtime.value.connected) {
+                // Launch on dedicated startJob so unregisterNetworkWatcher() cannot cancel it.
+                launchStartVpn()
+            }
+        }
+    }
+
     private fun registerNetworkWatcher() {
         unregisterNetworkWatcher()
         val cm = getSystemService(ConnectivityManager::class.java) ?: return
-        activeUnderlyingNetwork = cm.activeNetwork
+        synchronized(networkLock) {
+            availableUnderlyingNetworks.clear()
+            activeUnderlyingNetwork = null
+            underlyingNetworkLost = false
+            networkWatcherRegisteredAtMs = System.currentTimeMillis()
+        }
         val req = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                val prev = activeUnderlyingNetwork
-                if (prev == null) {
-                    activeUnderlyingNetwork = network
-                    return
-                }
-                if (prev != network && _runtime.value.connected) {
-                    activeUnderlyingNetwork = network
-                    netReconnectJob?.cancel()
-                    netReconnectJob = scope.launch {
-                        delay(1500)
-                        if (_runtime.value.connected) startVpn()
+                var shouldReconnect = false
+                synchronized(networkLock) {
+                    availableUnderlyingNetworks.add(network)
+                    val prev = activeUnderlyingNetwork
+                    val inGraceWindow = System.currentTimeMillis() - networkWatcherRegisteredAtMs < 2500L
+                    when {
+                        prev == null && !underlyingNetworkLost -> {
+                            // Initial discovery of the current underlying network after VPN start.
+                            activeUnderlyingNetwork = network
+                        }
+                        prev == null && underlyingNetworkLost -> {
+                            // Connectivity returned after the active underlying network was lost.
+                            activeUnderlyingNetwork = network
+                            underlyingNetworkLost = false
+                            shouldReconnect = true
+                        }
+                        prev == network -> {
+                            underlyingNetworkLost = false
+                            netReconnectJob?.cancel()
+                        }
+                        inGraceWindow -> {
+                            // Initial burst of multiple networks (e.g. Wi-Fi + standby Cellular):
+                            // prefer higher-priority transport without triggering a reconnect.
+                            if (networkPriority(cm, network) > networkPriority(cm, prev!!)) {
+                                activeUnderlyingNetwork = network
+                            }
+                        }
+                        else -> {
+                            // Only switch when a higher-priority transport (e.g. Wi-Fi over Cellular)
+                            // comes online, or when the previous network is already gone.
+                            val prevStillUp = availableUnderlyingNetworks.contains(prev)
+                            if (!prevStillUp || networkPriority(cm, network) > networkPriority(cm, prev!!)) {
+                                activeUnderlyingNetwork = network
+                                underlyingNetworkLost = false
+                                shouldReconnect = true
+                            }
+                        }
                     }
+                }
+                if (shouldReconnect && _runtime.value.connected) {
+                    scheduleNetworkReconnect()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                var shouldReconnect = false
+                synchronized(networkLock) {
+                    availableUnderlyingNetworks.remove(network)
+                    if (activeUnderlyingNetwork == network) {
+                        val replacement = availableUnderlyingNetworks.maxByOrNull { networkPriority(cm, it) }
+                        if (replacement != null) {
+                            activeUnderlyingNetwork = replacement
+                            underlyingNetworkLost = false
+                            shouldReconnect = true
+                        } else {
+                            activeUnderlyingNetwork = null
+                            underlyingNetworkLost = true
+                            netReconnectJob?.cancel()
+                        }
+                    }
+                }
+                if (shouldReconnect && _runtime.value.connected) {
+                    scheduleNetworkReconnect()
                 }
             }
         }
@@ -339,7 +466,11 @@ class RoutePanelVpnService : VpnService() {
             runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
         }
         networkCallback = null
-        activeUnderlyingNetwork = null
+        synchronized(networkLock) {
+            availableUnderlyingNetworks.clear()
+            activeUnderlyingNetwork = null
+            underlyingNetworkLost = false
+        }
     }
 
     private fun startTrafficStream(startedAtMs: Long) {
@@ -405,43 +536,24 @@ class RoutePanelVpnService : VpnService() {
     private fun startTelemetryPoll(startedAtMs: Long) {
         pollJob?.cancel()
         pollJob = scope.launch {
-            var failCount = 0
             while (isActive) {
                 val visible = uiVisible.get()
                 delay(if (visible) 2500L else 20_000L)
                 if (coreProcess?.isAlive != true) {
                     stopVpnInternal()
-                    _runtime.value = RuntimeState(connected = false, connecting = false, error = "Соединение с ядром потеряно")
-                    notifyExternalUi()
+                    withContext(NonCancellable + Dispatchers.Main) {
+                        _runtime.value = RuntimeState(connected = false, connecting = false, error = "Соединение с ядром потеряно")
+                        notifyExternalUi()
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                        stopSelf()
+                    }
                     break
                 }
                 if (!visible) {
-                    // Lightweight healthcheck only while app UI is backgrounded (saves battery)
-                    if (callClashGet("/version") == null) {
-                        failCount++
-                        if (failCount >= 3) {
-                            stopVpnInternal()
-                            _runtime.value = RuntimeState(connected = false, connecting = false, error = "Ядро перестало отвечать")
-                            notifyExternalUi()
-                            break
-                        }
-                    } else {
-                        failCount = 0
-                    }
+                    // Do not run HTTP healthchecks while screen is off / Doze to avoid false disconnects.
                     continue
                 }
                 val raw = callClashGet("/connections")
-                if (raw == null) {
-                    failCount++
-                    if (failCount >= 3) {
-                        stopVpnInternal()
-                        _runtime.value = RuntimeState(connected = false, connecting = false, error = "Ядро перестало отвечать")
-                        notifyExternalUi()
-                        break
-                    }
-                } else {
-                    failCount = 0
-                }
                 var down = totalDownBytes
                 var up = totalUpBytes
                 if (raw != null) {
@@ -449,26 +561,28 @@ class RoutePanelVpnService : VpnService() {
                         val obj = JSONObject(raw)
                         down = maxOf(down, obj.optLong("downloadTotal", down))
                         up = maxOf(up, obj.optLong("uploadTotal", up))
-                        val conns = obj.optJSONArray("connections")
-                        if (conns != null) {
-                            for (i in 0 until conns.length()) {
-                                val c = conns.getJSONObject(i)
-                                val meta = c.optJSONObject("metadata") ?: continue
-                                val host = meta.optString("host").trim().lowercase()
-                                if (host.isEmpty() || host.all { it.isDigit() || it == '.' }) continue
-                                val chains = c.optJSONArray("chains")
-                                val route = if (chains != null && chains.length() > 0) chains.optString(0) else "—"
-                                synchronized(domainHits) {
-                                    val prev = domainHits[host]
-                                    domainHits[host] = route to ((prev?.second ?: 0) + 1)
-                                    if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
+                        if (recordingDomains) {
+                            val conns = obj.optJSONArray("connections")
+                            if (conns != null) {
+                                for (i in 0 until conns.length()) {
+                                    val c = conns.getJSONObject(i)
+                                    val meta = c.optJSONObject("metadata") ?: continue
+                                    val host = meta.optString("host").trim().lowercase()
+                                    if (host.isEmpty() || host.all { it.isDigit() || it == '.' }) continue
+                                    val chains = c.optJSONArray("chains")
+                                    val route = if (chains != null && chains.length() > 0) chains.optString(0) else "—"
+                                    synchronized(domainHits) {
+                                        val prev = domainHits[host]
+                                        domainHits[host] = route to ((prev?.second ?: 0) + 1)
+                                        if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
+                                    }
                                 }
                             }
                         }
                     }
                 }
                 val logsCopy = synchronized(logLines) { logLines.toList() }
-                val grouped = buildRecordedGroups()
+                val grouped = if (recordingDomains || synchronized(domainHits) { domainHits.isNotEmpty() }) buildRecordedGroups() else emptyList()
                 _runtime.value = RuntimeState(
                     connected = true,
                     connecting = false,
@@ -478,7 +592,8 @@ class RoutePanelVpnService : VpnService() {
                     downMbps = liveDownMbps,
                     upMbps = liveUpMbps,
                     logs = logsCopy,
-                    recordedDomains = grouped
+                    recordedDomains = grouped,
+                    recordingDomains = recordingDomains
                 )
             }
         }
@@ -523,8 +638,16 @@ class RoutePanelVpnService : VpnService() {
             }
             runCatching { tunInterface?.close() }
             tunInterface = null
-            runCatching { coreProcess?.destroy() }
+            val proc = coreProcess
             coreProcess = null
+            if (proc != null) {
+                runCatching {
+                    proc.destroy()
+                    if (!proc.waitFor(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                        proc.destroyForcibly()
+                    }
+                }
+            }
         }
     }
 
@@ -532,8 +655,8 @@ class RoutePanelVpnService : VpnService() {
 
     private fun callClashGet(path: String): String? = runCatching {
         val conn = (URL("http://127.0.0.1:$apiPort$path").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 1000
-            readTimeout = 1500
+            connectTimeout = 2000
+            readTimeout = 3000
             setRequestProperty("Authorization", "Bearer $apiSecret")
         }
         val ok = conn.responseCode in 200..299

@@ -33,3 +33,17 @@ func activateSystemProxy(dir, endpoint string) (func(), error) {
 }
 
 func recoverSystemProxy(dir string) error { return nil }
+
+func isAdmin() bool { return true }
+
+func relaunchElevated(string) error { return fmt.Errorf("elevation is only supported on Windows") }
+
+func assignCoreJob(*os.Process) {}
+
+func killOrphanCoreProcess(pid int) {
+	if proc, err := os.FindProcess(pid); err == nil {
+		_ = proc.Kill()
+	}
+}
+
+func ensureWintunDLL(string) []string { return nil }

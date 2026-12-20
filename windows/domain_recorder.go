@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,6 +33,7 @@ type recordedDomainGroup struct {
 
 type domainRecorder struct {
 	mu        sync.Mutex
+	enabled   atomic.Bool
 	startedAt time.Time
 	domains   map[string]*domainHit
 	connHosts map[string]string
@@ -42,6 +44,24 @@ func newDomainRecorder() *domainRecorder {
 		startedAt: time.Now(),
 		domains:   make(map[string]*domainHit),
 		connHosts: make(map[string]string),
+	}
+}
+
+func (r *domainRecorder) isEnabled() bool {
+	return r != nil && r.enabled.Load()
+}
+
+func (r *domainRecorder) setEnabled(on bool) {
+	if r == nil {
+		return
+	}
+	r.enabled.Store(on)
+	if on {
+		r.mu.Lock()
+		if r.startedAt.IsZero() {
+			r.startedAt = time.Now()
+		}
+		r.mu.Unlock()
 	}
 }
 
@@ -110,6 +130,9 @@ func (r *domainRecorder) record(host, route string) {
 }
 
 func (r *domainRecorder) observeLogLine(line string, routeLabels map[string]string) {
+	if !r.enabled.Load() {
+		return
+	}
 	if m := logOutboundDest.FindStringSubmatch(line); len(m) == 3 {
 		tag := m[1]
 		if label := routeLabels[tag]; label != "" {
@@ -152,6 +175,9 @@ func (r *domainRecorder) observeLogLine(line string, routeLabels map[string]stri
 }
 
 func (r *domainRecorder) observeConnections(connections object, routeLabels map[string]string) {
+	if !r.enabled.Load() {
+		return
+	}
 	list, ok := connections["connections"].([]any)
 	if !ok {
 		return

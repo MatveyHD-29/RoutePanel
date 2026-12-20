@@ -1436,7 +1436,11 @@ private fun LogsScreen(
                 if (visibleDomains.isEmpty()) {
                     item {
                         Text(
-                            if (rawDomains.isEmpty()) "Подключите VPN и откройте сайт — домены появятся здесь."
+                            if (rawDomains.isEmpty()) {
+                                if (!runtime.connected) "Подключите VPN и включите запись, чтобы отслеживать домены."
+                                else if (!runtime.recordingDomains) "Запись доменов выключена по умолчанию. Нажмите «Включить запись», когда нужно отследить домены."
+                                else "Запись активна — откройте нужный сайт, и домены появятся здесь."
+                            }
                             else if (hideAdded) "Все записанные домены уже добавлены в группы."
                             else "Ничего не найдено по запросу «$search».",
                             color = p.muted,
@@ -1517,12 +1521,19 @@ private fun LogsScreen(
                     } else {
                         PillBtn(
                             p = p,
-                            text = if (paused) "Продолжить" else "Пауза",
-                            primary = paused,
+                            text = if (runtime.recordingDomains) "⏹ Стоп запись" else "● Включить запись",
+                            primary = !runtime.recordingDomains,
                             modifier = Modifier.weight(1f)
                         ) {
-                            if (!paused) frozen = runtime.recordedDomains
-                            paused = !paused
+                            if (!runtime.connected) {
+                                onNotify("Сначала подключите VPN")
+                            } else {
+                                val next = !runtime.recordingDomains
+                                paused = false
+                                frozen = emptyList()
+                                RoutePanelVpnService.setDomainRecording(context, next)
+                                onNotify(if (next) "Запись доменов включена" else "Запись доменов остановлена")
+                            }
                         }
                         PillBtn(
                             p = p,

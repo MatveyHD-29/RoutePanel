@@ -86,6 +86,12 @@ func TestBaseDomainAndRecorder(t *testing.T) {
 
 	rec := newDomainRecorder()
 	labels := map[string]string{"direct": "Напрямую", "proxy": "Прокси"}
+	// Disabled by default: must ignore log lines until explicitly enabled.
+	rec.observeLogLine("INFO[0001] [101 0ms] inbound/mixed[mixed-in]: inbound connection to ignored.example.com:443", labels)
+	if len(rec.snapshot(0)) != 0 {
+		t.Fatalf("expected recorder to be disabled by default")
+	}
+	rec.setEnabled(true)
 	rec.observeLogLine("INFO[0001] [101 0ms] inbound/mixed[mixed-in]: inbound connection to api.tbank.ru:443", labels)
 	rec.observeLogLine("INFO[0001] [101 1ms] outbound/direct[direct]: outbound connection to api.tbank.ru:443", labels)
 	rec.observeLogLine("INFO[0002] [102 0ms] outbound/socks[proxy]: outbound connection to id.tbank.ru:443", labels)

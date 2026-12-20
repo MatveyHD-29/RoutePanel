@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -183,7 +184,9 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	var recorded []recordedDomainGroup
 	var recordStarted time.Time
+	recording := false
 	if e.recorder != nil {
+		recording = e.recorder.isEnabled()
 		recordStarted = e.recorder.recordTime()
 		if full || (view == "traffic" && tab == "recorded") {
 			recorded = e.recorder.snapshot(0)
@@ -193,7 +196,7 @@ func (app *application) getRuntime(w http.ResponseWriter, r *http.Request) {
 		"running": true, "status": "connected", "statusError": "", "port": e.port, "logs": logsPayload,
 		"connections": connPayload, "connectionError": err != nil, "startedAt": e.startedAt, "capture": e.capture, "routeLabels": e.routeLabels,
 		"downBps": e.downBps.Load(), "upBps": e.upBps.Load(), "downTotal": downTotal, "upTotal": upTotal,
-		"groups": e.groups, "activeMembers": active, "recordedDomains": recorded, "recordStartedAt": recordStarted,
+		"groups": e.groups, "activeMembers": active, "recordedDomains": recorded, "recordStartedAt": recordStarted, "recording": recording,
 	})
 }
 
@@ -320,47 +323,30 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Action == "connect" {
 		app.mu.Lock()
-		if app.connectCancel != nil {
-			app.connectCancel()
-			app.connectCancel = nil
-		}
-		if app.core != nil {
-			old := app.core
-			app.core = nil
-			go old.stop()
-		}
-		cfgState := app.state
-		connCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		app.connectCancel = cancel
-		app.setConnStatus("connecting", "")
+		capture := app.state.Capture
 		app.mu.Unlock()
-
-		go func() {
-			e, err := app.startEngine(connCtx, cfgState)
+		if capture == "tun" && runtime.GOOS == "windows" && !isAdmin() {
+			if err := relaunchElevated("-auto-connect"); err != nil {
+				msg := "Для режима TUN требуются права администратора. Подтвердите запрос UAC или запустите RoutePanel от имени администратора."
+				app.mu.Lock()
+				app.setConnStatus("error", msg)
+				app.mu.Unlock()
+				respond(w, 400, object{"error": msg})
+				return
+			}
 			app.mu.Lock()
-			if connCtx.Err() == context.Canceled {
-				app.mu.Unlock()
-				cancel()
-				if e != nil {
-					e.stop()
-				}
-				return
-			}
-			app.connectCancel = nil
-			if err != nil {
-				app.setConnStatus("error", err.Error())
-				app.mu.Unlock()
-				cancel()
-				return
-			}
-			app.core, app.proxyPort = e, e.port
-			app.setConnStatus("connected", "")
+			app.setConnStatus("connecting", "")
 			app.mu.Unlock()
-			cancel()
-
-			app.watchEngine(e)
-		}()
-
+			time.AfterFunc(120*time.Millisecond, func() {
+				select {
+				case app.closing <- struct{}{}:
+				default:
+				}
+			})
+			respond(w, 200, object{"status": "connecting", "elevating": true})
+			return
+		}
+		app.startConnectAsync()
 		respond(w, 200, object{"status": "connecting"})
 		return
 	}
@@ -428,7 +414,14 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if app.core == nil || !app.core.running() || app.core.recorder == nil {
 			return nil, fmt.Errorf("сначала подключите RoutePanel")
 		}
-		return object{"recordStartedAt": app.core.recorder.reset()}, nil
+		app.core.recorder.setEnabled(true)
+		return object{"recordStartedAt": app.core.recorder.reset(), "recording": true}, nil
+	case "toggle-domain-record":
+		if app.core == nil || !app.core.running() || app.core.recorder == nil {
+			return nil, fmt.Errorf("сначала подключите RoutePanel")
+		}
+		app.core.recorder.setEnabled(input.Enabled)
+		return object{"recording": input.Enabled}, nil
 	case "save-rule-group":
 		if input.RuleGroup == nil {
 			return nil, fmt.Errorf("укажите параметры группы правил")
@@ -857,6 +850,50 @@ func (app *application) ensureActiveConfig() (*document, error) {
 		index = len(app.state.Documents) - 1
 	}
 	return &app.state.Documents[index], nil
+}
+
+func (app *application) startConnectAsync() {
+	app.mu.Lock()
+	if app.connectCancel != nil {
+		app.connectCancel()
+		app.connectCancel = nil
+	}
+	old := app.core
+	app.core = nil
+	cfgState := app.state
+	connCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	app.connectCancel = cancel
+	app.setConnStatus("connecting", "")
+	app.mu.Unlock()
+
+	go func() {
+		if old != nil {
+			old.stop()
+		}
+		e, err := app.startEngine(connCtx, cfgState)
+		app.mu.Lock()
+		if connCtx.Err() == context.Canceled {
+			app.mu.Unlock()
+			cancel()
+			if e != nil {
+				e.stop()
+			}
+			return
+		}
+		app.connectCancel = nil
+		if err != nil {
+			app.setConnStatus("error", err.Error())
+			app.mu.Unlock()
+			cancel()
+			return
+		}
+		app.core, app.proxyPort = e, e.port
+		app.setConnStatus("connected", "")
+		app.mu.Unlock()
+		cancel()
+
+		app.watchEngine(e)
+	}()
 }
 
 func (app *application) watchEngine(eng *engine) {

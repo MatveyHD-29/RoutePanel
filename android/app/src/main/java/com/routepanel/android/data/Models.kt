@@ -92,5 +92,6 @@ data class RuntimeState(
     val upMbps: Double = 0.0,
     val error: String = "",
     val logs: List<String> = emptyList(),
-    val recordedDomains: List<RecordedDomainGroup> = emptyList()
+    val recordedDomains: List<RecordedDomainGroup> = emptyList(),
+    val recordingDomains: Boolean = false
 )

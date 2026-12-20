@@ -18,7 +18,73 @@ var (
 	createBitmapProc   = gdi32.NewProc("CreateBitmap")
 	deleteObjectProc   = gdi32.NewProc("DeleteObject")
 	createIconIndirect = user32.NewProc("CreateIconIndirect")
+	ole32              = syscall.NewLazyDLL("ole32.dll")
+	coCreateInstance   = ole32.NewProc("CoCreateInstance")
 )
+
+type comGUID struct {
+	Data1 uint32
+	Data2 uint16
+	Data3 uint16
+	Data4 [8]byte
+}
+
+var (
+	clsidTaskbarList = comGUID{0x56FDF344, 0xFD6D, 0x11d0, [8]byte{0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90}}
+	iidITaskbarList3 = comGUID{0xEA1AFB91, 0x9E28, 0x4B86, [8]byte{0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF}}
+)
+
+type taskbarList3 struct {
+	ptr uintptr
+}
+
+func newTaskbarList3() *taskbarList3 {
+	const clsctxInprocServer = 0x1
+	var ptr uintptr
+	hr, _, _ := coCreateInstance.Call(
+		uintptr(unsafe.Pointer(&clsidTaskbarList)),
+		0,
+		clsctxInprocServer,
+		uintptr(unsafe.Pointer(&iidITaskbarList3)),
+		uintptr(unsafe.Pointer(&ptr)),
+	)
+	if int32(hr) < 0 || ptr == 0 {
+		return nil
+	}
+	t := &taskbarList3{ptr: ptr}
+	// ITaskbarList::HrInit is vtable slot 3
+	vtbl := *(*[20]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(ptr))))
+	hrInit, _, _ := syscall.SyscallN(vtbl[3], ptr)
+	if int32(hrInit) < 0 {
+		t.release()
+		return nil
+	}
+	return t
+}
+
+func (t *taskbarList3) setOverlayIcon(hwnd, hIcon uintptr, desc string) bool {
+	if t == nil || t.ptr == 0 || hwnd == 0 {
+		return false
+	}
+	var descPtr *uint16
+	if desc != "" {
+		descPtr, _ = syscall.UTF16PtrFromString(desc)
+	}
+	// ITaskbarList3::SetOverlayIcon is vtable slot 18
+	vtbl := *(*[20]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(t.ptr))))
+	hr, _, _ := syscall.SyscallN(vtbl[18], t.ptr, hwnd, hIcon, uintptr(unsafe.Pointer(descPtr)))
+	return int32(hr) >= 0
+}
+
+func (t *taskbarList3) release() {
+	if t == nil || t.ptr == 0 {
+		return
+	}
+	// IUnknown::Release is vtable slot 2
+	vtbl := *(*[4]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(t.ptr))))
+	_, _, _ = syscall.SyscallN(vtbl[2], t.ptr)
+	t.ptr = 0
+}
 
 type bitmapInfoHeader struct {
 	BiSize          uint32
@@ -48,8 +114,9 @@ type iconInfo struct {
 }
 
 type iconPair struct {
-	big   uintptr
-	small uintptr
+	big     uintptr
+	small   uintptr
+	overlay uintptr
 }
 
 type statusIconSet struct {
@@ -77,13 +144,16 @@ func loadStatusIconSet() *statusIconSet {
 	for key, badgeCol := range states {
 		bigImg := scaleImageBilinear(src, 32, 32)
 		smallImg := scaleImageBilinear(src, 16, 16)
+		var overlayIcon uintptr
 		if badgeCol != nil {
 			drawStatusBadge(bigImg, *badgeCol)
 			drawStatusBadge(smallImg, *badgeCol)
+			overlayIcon = nrgbaToHICON(makeOverlayBadgeImage(16, *badgeCol))
 		}
 		set.icons[key] = iconPair{
-			big:   nrgbaToHICON(bigImg),
-			small: nrgbaToHICON(smallImg),
+			big:     nrgbaToHICON(bigImg),
+			small:   nrgbaToHICON(smallImg),
+			overlay: overlayIcon,
 		}
 	}
 	return set
@@ -99,6 +169,9 @@ func (s *statusIconSet) destroy() {
 		}
 		if pair.small != 0 {
 			destroyIconProc.Call(pair.small)
+		}
+		if pair.overlay != 0 {
+			destroyIconProc.Call(pair.overlay)
 		}
 	}
 	s.icons = nil
@@ -165,6 +238,54 @@ func scaleImageBilinear(src image.Image, dstW, dstH int) *image.NRGBA {
 		}
 	}
 	return dst
+}
+
+// makeOverlayBadgeImage creates a standalone 16x16 circular status badge with a crisp white outline
+// for Windows Taskbar ITaskbarList3::SetOverlayIcon.
+func makeOverlayBadgeImage(size int, fill color.NRGBA) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	cx, cy := float64(size)*0.5, float64(size)*0.5
+	outerR := float64(size) * 0.44
+	innerR := float64(size) * 0.31
+	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+
+	blend := func(x, y int, src color.NRGBA, cov float64) {
+		if cov <= 0 {
+			return
+		}
+		if cov > 1 {
+			cov = 1
+		}
+		sa := (float64(src.A) / 255.0) * cov
+		dst := img.NRGBAAt(x, y)
+		da := float64(dst.A) / 255.0
+		oa := sa + da*(1-sa)
+		if oa <= 0 {
+			return
+		}
+		r := (float64(src.R)*sa + float64(dst.R)*da*(1-sa)) / oa
+		g := (float64(src.G)*sa + float64(dst.G)*da*(1-sa)) / oa
+		bl := (float64(src.B)*sa + float64(dst.B)*da*(1-sa)) / oa
+		img.SetNRGBA(x, y, color.NRGBA{
+			R: uint8(math.Round(r)),
+			G: uint8(math.Round(g)),
+			B: uint8(math.Round(bl)),
+			A: uint8(math.Round(oa * 255)),
+		})
+	}
+
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			d := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
+			if d <= outerR+0.8 {
+				blend(x, y, white, outerR+0.5-d)
+			}
+			if d <= innerR+0.8 {
+				blend(x, y, fill, innerR+0.5-d)
+			}
+		}
+	}
+	return img
 }
 
 // drawStatusBadge draws a crisp circular status dot with white outline in the top-right corner.

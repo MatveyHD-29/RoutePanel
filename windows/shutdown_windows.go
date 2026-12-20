@@ -87,6 +87,13 @@ func shutdownWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	}
 	if msg == wmQueryEndSession || (msg == wmEndSession && wParam != 0) {
 		if app := shutdownAppRef; app != nil {
+			app.mu.Lock()
+			core := app.core
+			app.core = nil
+			app.mu.Unlock()
+			if core != nil {
+				core.stop()
+			}
 			_ = recoverSystemProxy(app.dir)
 			select {
 			case app.closing <- struct{}{}:

@@ -29,6 +29,9 @@ def main():
         ) as package:
             package.write(args.core / "sing-box.exe", "sing-box.exe")
             package.write(args.core / "libcronet.dll", "libcronet.dll")
+            wintun = args.core / "wintun.dll"
+            if wintun.is_file():
+                package.write(wintun, "wintun.dll")
             package.write(args.core / "LICENSE", "sing-box-LICENSE.txt")
             package.write(args.gpl, "GPL-3.0.txt")
             package.writestr(

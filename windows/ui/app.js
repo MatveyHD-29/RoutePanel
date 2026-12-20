@@ -2407,10 +2407,18 @@ function trafficBody() {
   const needle = trafficFilter.toLowerCase();
   const logs = current.logs || [];
   if (trafficTab === "recorded") {
+    const isRecording = Boolean(current.recording);
     const sourceList = (recPaused && recFrozenList) ? recFrozenList : (current.recordedDomains || []);
     const allGroups = sourceList.filter(g =>
       !needle || g.base.includes(needle) || (g.hosts || []).some(h => h.host.includes(needle)));
     const groups = hideExistingRec ? allGroups.filter(g => !findDomainMatch(g.base)) : allGroups;
+    const toggleRecBtn = button(isRecording ? "⏹ Остановить запись" : "● Включить запись", async () => {
+      const next = !isRecording;
+      recPaused = false;
+      recFrozenList = null;
+      await run({action: "toggle-domain-record", enabled: next}, next ? "Запись доменов включена" : "Запись доменов остановлена");
+    }, isRecording ? undefined : "primary");
+    toggleRecBtn.disabled = !current.running;
     const pauseBtn = button(recPaused ? "▶ Продолжить" : "⏸ Пауза", () => {
       if (recPaused) {
         recPaused = false;
@@ -2421,7 +2429,8 @@ function trafficBody() {
       }
       $("traffic-body").replaceChildren(trafficBody());
     });
-    const recordBtn = button("Очистить и начать запись", async () => {
+    pauseBtn.disabled = !current.running || !isRecording;
+    const recordBtn = button("Очистить и начать заново", async () => {
       selectedRecRules.clear();
       recPaused = false;
       recFrozenList = null;
@@ -2440,8 +2449,11 @@ function trafficBody() {
     const hideLabel = children(element("label", undefined, "rec-toggle"), hideCb, element("span", "Скрыть добавленные"));
     const statusText = !current.running
       ? "Подключите RoutePanel для записи доменов"
-      : (recPaused ? `На паузе · показано ${groups.length} из ${allGroups.length}` : `В реальном времени · доменов: ${groups.length}`);
+      : (!isRecording
+          ? `Запись выключена · сохранено: ${groups.length}`
+          : (recPaused ? `На паузе · показано ${groups.length} из ${allGroups.length}` : `Запись активна · доменов: ${groups.length}`));
     const bar = children(element("div", undefined, "rec-bar"),
+      toggleRecBtn,
       pauseBtn,
       recordBtn,
       addBtn,
@@ -2451,7 +2463,9 @@ function trafficBody() {
     if (!groups.length) {
       wrapper.append(element("p", hideExistingRec && allGroups.length
         ? "Все записанные домены уже добавлены в правила."
-        : "Пока нет записанных доменов. Откройте нужный сайт (например, банк) — домены появятся здесь автоматически.", "muted"));
+        : (!isRecording
+            ? "Запись доменов выключена по умолчанию. Нажмите «Включить запись», когда нужно отследить домены."
+            : "Пока нет записанных доменов. Откройте нужный сайт (например, банк) — домены появятся здесь."), "muted"));
       return wrapper;
     }
     for (const g of groups) {

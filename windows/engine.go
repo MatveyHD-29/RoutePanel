@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,9 +63,27 @@ func cleanupOrphanCore(dir string) {
 	if err != nil || pid <= 0 {
 		return
 	}
-	if proc, err := os.FindProcess(pid); err == nil {
-		_ = proc.Kill()
+	killOrphanCoreProcess(pid)
+}
+
+func prependPathEnv(extraDirs []string) []string {
+	if len(extraDirs) == 0 {
+		return nil
 	}
+	prefix := strings.Join(extraDirs, string(os.PathListSeparator))
+	env := os.Environ()
+	replaced := false
+	for i, kv := range env {
+		if len(kv) >= 5 && strings.EqualFold(kv[:5], "PATH=") {
+			env[i] = kv[:5] + prefix + string(os.PathListSeparator) + kv[5:]
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		env = append(env, "PATH="+prefix)
+	}
+	return env
 }
 
 func freePort() (int, error) {
@@ -77,6 +96,9 @@ func freePort() (int, error) {
 }
 
 func (app *application) startEngine(ctx context.Context, s state) (*engine, error) {
+	if s.Capture == "tun" && runtime.GOOS == "windows" && !isAdmin() {
+		return nil, fmt.Errorf("для режима TUN требуются права администратора")
+	}
 	var err error
 	apiDialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	apiTransport := &http.Transport{
@@ -197,14 +219,22 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 	if err = os.WriteFile(configFile, payload, 0600); err != nil {
 		return nil, err
 	}
+	extraPathDirs := ensureWintunDLL(app.binary)
+	coreEnv := prependPathEnv(extraPathDirs)
 	check := exec.CommandContext(ctx, app.binary, "check", "-c", configFile)
 	check.Dir = e.dir
+	if coreEnv != nil {
+		check.Env = coreEnv
+	}
 	prepareCore(check)
 	if raw, err := check.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("проверка ядра: %s", strings.TrimSpace(escapeColor.ReplaceAllString(string(raw), "")))
 	}
 	e.cmd = exec.Command(app.binary, "run", "-c", configFile)
 	e.cmd.Dir = e.dir
+	if coreEnv != nil {
+		e.cmd.Env = coreEnv
+	}
 	prepareCore(e.cmd)
 	if s.Capture == "system" {
 		releaseSystemProxy, err = activateSystemProxy(app.dir, loopback(e.port))
@@ -222,6 +252,7 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		pipeW.Close()
 		return nil, err
 	}
+	assignCoreJob(e.cmd.Process)
 	pidFile := filepath.Join(app.dir, "core.pid")
 	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(e.cmd.Process.Pid)), 0600)
 	_ = pipeW.Close()

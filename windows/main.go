@@ -68,6 +68,7 @@ func main() {
 	checkOnly := flag.Bool("import-only", false, "save imported files and exit")
 	recoverProxy := flag.Bool("recover-proxy", false, "restore Windows system proxy after an unexpected shutdown and exit")
 	minimized := flag.Bool("minimized", false, "start minimized to the system tray")
+	autoConnect := flag.Bool("auto-connect", false, "connect automatically after startup")
 	flag.Parse()
 	explicitCore := *core != ""
 
@@ -86,12 +87,29 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if absCore, absErr := filepath.Abs(resolvedCore); absErr == nil {
+		resolvedCore = absCore
+	}
 	*core = resolvedCore
 	if err := os.MkdirAll(*data, 0700); err != nil {
 		log.Fatal(err)
 	}
 	// The lock is held for the life of this process, including import-only mode.
-	lock, err := lockData(*data)
+	var lock *os.File
+	lockAttempts := 1
+	if *autoConnect {
+		// Elevated relaunch may start while the previous non-elevated instance is still exiting.
+		lockAttempts = 50
+	}
+	for i := 0; i < lockAttempts; i++ {
+		lock, err = lockData(*data)
+		if err == nil {
+			break
+		}
+		if i+1 < lockAttempts {
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
 	if err != nil {
 		if *visible && !*checkOnly {
 			if reopened := reopenRunningInstance(*data); reopened {
@@ -182,6 +200,9 @@ func main() {
 	stopAuto := make(chan struct{})
 	go app.autoRefreshLoop(stopAuto)
 	watchSystemShutdown(app)
+	if *autoConnect {
+		app.startConnectAsync()
+	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt)
 

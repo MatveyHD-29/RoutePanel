@@ -100,6 +100,7 @@ type nativeUI struct {
 	trayHwnd    uintptr
 	hIcon       uintptr
 	statusIcons *statusIconSet
+	taskbar     *taskbarList3
 	app         *application
 	forceQuit   atomic.Bool
 }
@@ -135,11 +136,27 @@ func (ui *nativeUI) setStatus(status string) {
 		tipText = "RoutePanel — Ошибка"
 	}
 	ui.wv.Dispatch(func() {
-		if pair.big != 0 {
-			sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, pair.big)
+		if ui.taskbar == nil {
+			ui.taskbar = newTaskbarList3()
 		}
-		if pair.small != 0 {
-			sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, pair.small)
+		overlayApplied := ui.taskbar != nil && ui.taskbar.setOverlayIcon(ui.hwnd, pair.overlay, tipText)
+		if overlayApplied {
+			// Keep clean base icon on the window itself so taskbar shows a single crisp overlay badge.
+			if base, ok := ui.statusIcons.get("disconnected"); ok {
+				if base.big != 0 {
+					sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, base.big)
+				}
+				if base.small != 0 {
+					sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, base.small)
+				}
+			}
+		} else {
+			if pair.big != 0 {
+				sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, pair.big)
+			}
+			if pair.small != 0 {
+				sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, pair.small)
+			}
 		}
 		if ui.trayHwnd != 0 && pair.small != 0 {
 			var nid notifyIconDataW
@@ -335,6 +352,10 @@ func (ui *nativeUI) removeTray() {
 		destroyIconProc.Call(ui.hIcon)
 		ui.hIcon = 0
 	}
+	if ui.taskbar != nil {
+		ui.taskbar.release()
+		ui.taskbar = nil
+	}
 	if ui.statusIcons != nil {
 		ui.statusIcons.destroy()
 		ui.statusIcons = nil
@@ -401,11 +422,18 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	orig, _, _ := setWindowLongPtrW.Call(hwnd, uintptr(gwlpWndProc), cb)
 	ui.origWndProc = orig
 
+	ui.taskbar = newTaskbarList3()
 	// Create native system tray icon
 	ui.setupTray()
 	if pair, ok := ui.statusIcons.get("disconnected"); ok && pair.small != 0 {
 		// Avoid double-destroying icon owned by statusIcons
 		ui.hIcon = 0
+	}
+	app.mu.Lock()
+	initialStatus := app.connStatus
+	app.mu.Unlock()
+	if initialStatus != "" && initialStatus != "disconnected" {
+		ui.setStatus(initialStatus)
 	}
 
 	// Disable right-click browser menu on non-input elements & prevent browser zoom shortcuts
