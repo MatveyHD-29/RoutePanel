@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
@@ -216,15 +218,16 @@ fun RealWorldGlobe(
         val cosRLat = cos(rotLatRad)
         val activeCode = countryCode.uppercase()
 
-        // Soft atmospheric blue halo strictly while connected
+        val glowScale = if (dark) 1.0f else 0.72f
+
+        // Layer 1: External diffused atmospheric glow below the lower horizon arc (strictly while connected)
         if (glowAlpha > 0.005f) {
-            val haloCenter = Offset(cx, cy + radius * 0.30f)
-            val haloRadius = radius * 1.50f
+            val haloCenter = Offset(cx, cy + radius * 0.92f)
+            val haloRadius = radius * 1.15f
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.20f else 0.14f) * glowAlpha),
-                    0.45f to Color(0xFF38BDF8).copy(alpha = (if (dark) 0.08f else 0.05f) * glowAlpha),
-                    0.78f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.02f else 0.015f) * glowAlpha),
+                    0.0f to Color(0xFF3B82F6).copy(alpha = 0.28f * glowAlpha * glowScale),
+                    0.48f to Color(0xFF1D4ED8).copy(alpha = 0.10f * glowAlpha * glowScale),
                     1.0f to Color.Transparent,
                     center = haloCenter,
                     radius = haloRadius
@@ -317,9 +320,26 @@ fun RealWorldGlobe(
                     style = Stroke(width = 1.4f, join = StrokeJoin.Round)
                 )
             }
+
+            // Layer 2: Inner atmospheric haze rising upward from the lower edge inside the sphere
+            if (glowAlpha > 0.005f) {
+                val innerCenter = Offset(cx, cy + radius * 1.02f)
+                val innerRadius = radius * 0.85f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to Color(0xFF60A5FA).copy(alpha = 0.22f * glowAlpha * glowScale),
+                        0.55f to Color(0xFF3B82F6).copy(alpha = 0.07f * glowAlpha * glowScale),
+                        1.0f to Color.Transparent,
+                        center = innerCenter,
+                        radius = innerRadius
+                    ),
+                    radius = innerRadius,
+                    center = innerCenter
+                )
+            }
         }
 
-        // Subtle neutral sphere outline + soft lower horizon glow strictly while connected
+        // Subtle neutral sphere outline + Layer 3: Luminous horizon rim along bottom arc (strictly while connected)
         drawCircle(
             color = if (dark) Color(0x1E94A3B8) else Color(0x1E0F172A),
             radius = radius,
@@ -327,18 +347,22 @@ fun RealWorldGlobe(
             style = Stroke(width = 1.0f)
         )
         if (glowAlpha > 0.005f) {
-            val horizonCenter = Offset(cx, cy + radius * 0.88f)
-            val horizonRadius = radius * 1.05f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.18f else 0.11f) * glowAlpha),
-                    0.48f to Color(0xFF60A5FA).copy(alpha = (if (dark) 0.06f else 0.035f) * glowAlpha),
+            drawArc(
+                brush = Brush.horizontalGradient(
+                    0.0f to Color.Transparent,
+                    0.25f to Color(0xFF60A5FA).copy(alpha = 0.30f * glowAlpha * glowScale),
+                    0.5f to Color(0xFF93C5FD).copy(alpha = 0.75f * glowAlpha * glowScale),
+                    0.75f to Color(0xFF60A5FA).copy(alpha = 0.30f * glowAlpha * glowScale),
                     1.0f to Color.Transparent,
-                    center = horizonCenter,
-                    radius = horizonRadius
+                    startX = cx - radius * 0.95f,
+                    endX = cx + radius * 0.95f
                 ),
-                radius = horizonRadius,
-                center = horizonCenter
+                startAngle = 20f,
+                sweepAngle = 140f,
+                useCenter = false,
+                topLeft = Offset(cx - radius, cy - radius),
+                size = Size(radius * 2f, radius * 2f),
+                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
             )
         }
 

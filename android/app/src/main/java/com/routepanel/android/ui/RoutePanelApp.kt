@@ -41,6 +41,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -478,14 +479,14 @@ private fun HomeScreen(
     geoMap: Map<String, AppRepository.GeoInfo>,
     pings: Map<String, String>,
     isWide: Boolean,
-    repository: AppRepository,
+    repository: AppRepository? = null,
     onToggleConnect: () -> Unit,
     onSelectMode: (String) -> Unit,
     onOpenServers: () -> Unit
 ) {
     val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
     LaunchedEffect(active?.server) {
-        active?.server?.let { repository.ensureGeo(it) }
+        active?.server?.let { repository?.ensureGeo(it) }
     }
     val geo = active?.server?.let { geoMap[it] }
     val idleNodes = remember(state.profiles, geoMap, pings, active?.id) {
@@ -581,41 +582,42 @@ private fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
         ) {
-            // Frosted glass server selector pill floating over globe lower hemisphere
+            // Compact frosted glass server selector pill floating over globe lower hemisphere
             RpGlassPill(
                 p = p,
+                modifier = Modifier.wrapContentWidth().heightIn(min = 38.dp),
                 color = if (p.isDark) Color(0xCC141A26) else p.glassBg,
                 borderColor = if (p.isDark) Color(0x2EFFFFFF) else p.glassBorder,
                 onClick = onOpenServers
             ) {
                 Row(
-                    Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Box(
                         Modifier
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
                             .background(if (runtime.connected) Color(0xFF4F94FF) else p.muted.copy(alpha = 0.5f))
                     )
                     Text(
                         active?.name ?: "Выберите сервер",
-                        fontSize = 14.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = p.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (active != null) {
-                        Text("·", fontSize = 13.sp, color = p.muted.copy(alpha = 0.7f))
-                        Text(active.shortProto, fontSize = 12.5.sp, color = p.muted, fontWeight = FontWeight.Medium)
+                        Text("·", fontSize = 12.sp, color = p.muted.copy(alpha = 0.7f))
+                        Text(active.shortProto, fontSize = 12.sp, color = p.muted, fontWeight = FontWeight.Medium)
                     }
-                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = p.muted)
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = p.muted)
                 }
             }
 
-            // Soft glowing blue power button (glow strictly while connected, unclipped via drawBehind)
+            // Compact glowing blue power button (glow strictly while connected, unclipped via drawBehind)
             val btnBrush = when {
                 runtime.connected -> Brush.verticalGradient(
                     listOf(Color(0xFF4F94FF), Color(0xFF2563EB))
@@ -638,15 +640,14 @@ private fun HomeScreen(
             Box(
                 modifier = Modifier
                     .padding(vertical = 4.dp)
-                    .size(86.dp)
+                    .size(78.dp)
                     .drawBehind {
                         if (glowAlpha > 0.005f) {
-                            val glowRadius = size.minDimension * 1.15f
+                            val glowRadius = size.minDimension * 0.5f + 22.dp.toPx()
                             drawCircle(
                                 brush = Brush.radialGradient(
-                                    0.0f to Color(0xFF3B82F6).copy(alpha = 0.24f * glowAlpha),
-                                    0.45f to Color(0xFF3B82F6).copy(alpha = 0.11f * glowAlpha),
-                                    0.78f to Color(0xFF60A5FA).copy(alpha = 0.03f * glowAlpha),
+                                    0.0f to Color(0xFF3B82F6).copy(alpha = 0.45f * glowAlpha),
+                                    0.55f to Color(0xFF2563EB).copy(alpha = 0.15f * glowAlpha),
                                     1.0f to Color.Transparent,
                                     center = center,
                                     radius = glowRadius
@@ -665,7 +666,7 @@ private fun HomeScreen(
                 Icon(
                     Icons.Outlined.PowerSettingsNew,
                     contentDescription = "Питание",
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(31.dp),
                     tint = if (runtime.connected) Color(0xFFE0F2FE) else Color.White
                 )
             }
@@ -2002,5 +2003,59 @@ private fun formatBytes(b: Long): String {
         b >= 1024L * 1024 -> String.format("%.1f МБ", b / (1024.0 * 1024))
         b >= 1024L -> String.format("%.0f КБ", b / 1024.0)
         else -> "$b Б"
+    }
+}
+
+@Preview(name = "Home — Connected", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0D12)
+@Composable
+fun HomeScreenConnectedPreview() {
+    HomeScreenPreviewContent(connected = true)
+}
+
+@Preview(name = "Home — Disconnected", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0D12)
+@Composable
+fun HomeScreenDisconnectedPreview() {
+    HomeScreenPreviewContent(connected = false)
+}
+
+@Composable
+private fun HomeScreenPreviewContent(connected: Boolean) {
+    val p = rpPalette(true)
+    val sampleProfile = Profile(
+        id = "preview-de",
+        name = "2.26.11.33:3128",
+        type = "http",
+        server = "2.26.11.33",
+        serverPort = 3128,
+        outboundJson = "{}"
+    )
+    val sampleState = AppState(
+        profiles = listOf(sampleProfile),
+        activeProfileId = sampleProfile.id,
+        mode = "rules",
+        theme = "dark"
+    )
+    val sampleRuntime = RuntimeState(
+        connected = connected,
+        startedAtMs = if (connected) System.currentTimeMillis() - 1202_000L else 0L
+    )
+    val sampleGeo = mapOf(
+        "2.26.11.33" to AppRepository.GeoInfo("Германия", "DE", "Frankfurt", 51.16, 10.45)
+    )
+    RoutePanelTheme(darkTheme = true) {
+        Box(Modifier.fillMaxSize().background(p.page)) {
+            HomeScreen(
+                p = p,
+                state = sampleState,
+                runtime = sampleRuntime,
+                geoMap = sampleGeo,
+                pings = mapOf(sampleProfile.id to "119 мс"),
+                isWide = false,
+                repository = null,
+                onToggleConnect = {},
+                onSelectMode = {},
+                onOpenServers = {}
+            )
+        }
     }
 }
