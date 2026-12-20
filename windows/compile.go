@@ -409,7 +409,16 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	rules := []object{
 		{"inbound": []string{"tun-in"}, "action": "sniff", "timeout": "300ms"},
 		{"protocol": "dns", "action": "hijack-dns"},
-		{"ip_is_private": true, "action": "route", "outbound": "direct"},
+		{
+			"type":     "logical",
+			"mode":     "and",
+			"action":   "route",
+			"outbound": "direct",
+			"rules": []object{
+				{"ip_is_private": true},
+				{"ip_cidr": []string{"198.18.0.0/15", "2001:2::/48"}, "invert": true},
+			},
+		},
 	}
 	if dns["strategy"] == "ipv4_only" && (s.Capture == "tun" || s.Mode != "direct") {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})

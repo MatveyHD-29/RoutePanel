@@ -8,9 +8,11 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -163,9 +165,22 @@ fun RealWorldGlobe(
     val labelPaint = remember(dark) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
-            textSize = 34f
+            textSize = 31f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            color = if (dark) android.graphics.Color.parseColor("#F3F4F6") else android.graphics.Color.parseColor("#0F172A")
+            color = if (dark) android.graphics.Color.parseColor("#F8FAFC") else android.graphics.Color.parseColor("#0F172A")
+        }
+    }
+    val countryPillBgPaint = remember(dark) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (dark) android.graphics.Color.argb(215, 22, 27, 38) else android.graphics.Color.argb(235, 255, 255, 255)
+        }
+    }
+    val countryPillBorderPaint = remember(dark) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f
+            color = if (dark) android.graphics.Color.argb(65, 255, 255, 255) else android.graphics.Color.argb(40, 15, 23, 42)
         }
     }
 
@@ -195,24 +210,28 @@ fun RealWorldGlobe(
         val cosRLat = cos(rotLatRad)
         val activeCode = countryCode.uppercase()
 
-        // Atmospheric halo
+        // Atmospheric blue halo (stronger along lower horizon)
         drawCircle(
             brush = Brush.radialGradient(
-                listOf(if (dark) Color(0x1C94A3B8) else Color(0x2E94A3B8), Color.Transparent),
-                center = Offset(cx, cy),
-                radius = radius * 1.18f
+                listOf(
+                    if (dark) Color(0x2E3B82F6) else Color(0x283B82F6),
+                    if (dark) Color(0x1238BDF8) else Color(0x0E38BDF8),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy + radius * 0.22f),
+                radius = radius * 1.24f
             ),
-            radius = radius * 1.18f,
-            center = Offset(cx, cy)
+            radius = radius * 1.24f,
+            center = Offset(cx, cy + radius * 0.14f)
         )
 
-        // Grey ocean sphere
+        // Deep ocean sphere
         drawCircle(
             brush = Brush.radialGradient(
-                colors = if (dark) listOf(Color(0xFF1C222E), Color(0xFF141923), Color(0xFF0D1118))
+                colors = if (dark) listOf(Color(0xFF151C29), Color(0xFF0E1420), Color(0xFF0A0E17))
                 else listOf(Color(0xFFF5F7FA), Color(0xFFE6EBF1), Color(0xFFD5DDE7)),
-                center = Offset(cx - radius * 0.30f, cy - radius * 0.28f),
-                radius = radius * 1.25f
+                center = Offset(cx - radius * 0.25f, cy - radius * 0.25f),
+                radius = radius * 1.28f
             ),
             radius = radius,
             center = Offset(cx, cy)
@@ -240,26 +259,37 @@ fun RealWorldGlobe(
                     traceClippedRing(landPath, ring, radius, cx, cy, rotLonRad, sinRLat, cosRLat)
                 }
             }
-            val landFill = if (dark) Color(0xFF2A3344) else Color(0xFFC5CDD8)
-            val landStroke = if (dark) Color(0xFF141923) else Color(0xFFE7ECF2)
+            val landFill = if (dark) Color(0xFF182030) else Color(0xFFC8D1DC)
+            val landStroke = if (dark) Color(0x5264748B) else Color(0xFFE7ECF2)
             drawPath(landPath, color = landFill)
-            drawPath(landPath, color = landStroke, style = Stroke(width = 1.1f, join = StrokeJoin.Round))
+            drawPath(landPath, color = landStroke, style = Stroke(width = 0.85f, join = StrokeJoin.Round))
 
-            // Highlight connected primary country (blue) + secondary rule-group countries (cyan)
+            // Highlight connected primary country (blue with soft outer glow) + secondary rule-group countries (cyan)
             highlightedCountry?.let { hc ->
                 val hiPath = Path()
                 for (ring in hc.rings) {
                     traceClippedRing(hiPath, ring, radius, cx, cy, rotLonRad, sinRLat, cosRLat)
                 }
                 val mix = connectMix.toFloat().coerceIn(0f, 1f)
+                // Soft layered country glow
                 drawPath(
                     hiPath,
-                    color = if (dark) Color(0xFF3B82F6).copy(alpha = 0.62f * mix) else Color(0xFF287BD7).copy(alpha = 0.50f * mix)
+                    color = Color(0xFF3B82F6).copy(alpha = 0.20f * mix),
+                    style = Stroke(width = 9.0f, join = StrokeJoin.Round)
                 )
                 drawPath(
                     hiPath,
-                    color = if (dark) Color(0xFF60A5FA).copy(alpha = 0.95f * mix) else Color(0xFF247BD4).copy(alpha = 0.92f * mix),
-                    style = Stroke(width = 2.0f, join = StrokeJoin.Round)
+                    color = Color(0xFF60A5FA).copy(alpha = 0.36f * mix),
+                    style = Stroke(width = 4.2f, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    hiPath,
+                    color = if (dark) Color(0xFF3B82F6).copy(alpha = 0.56f * mix) else Color(0xFF287BD7).copy(alpha = 0.48f * mix)
+                )
+                drawPath(
+                    hiPath,
+                    color = if (dark) Color(0xFF93C5FD).copy(alpha = 0.95f * mix) else Color(0xFF247BD4).copy(alpha = 0.92f * mix),
+                    style = Stroke(width = 1.6f, join = StrokeJoin.Round)
                 )
             }
             for (sc in secondaryCountries) {
@@ -270,21 +300,52 @@ fun RealWorldGlobe(
                 val mix = connectMix.toFloat().coerceIn(0f, 1f)
                 drawPath(
                     scPath,
-                    color = if (dark) Color(0xFF38BDF8).copy(alpha = 0.36f * mix) else Color(0xFF0EA5E9).copy(alpha = 0.28f * mix)
+                    color = if (dark) Color(0xFF38BDF8).copy(alpha = 0.34f * mix) else Color(0xFF0EA5E9).copy(alpha = 0.26f * mix)
                 )
                 drawPath(
                     scPath,
-                    color = if (dark) Color(0xFF7DD3FC).copy(alpha = 0.85f * mix) else Color(0xFF0284C7).copy(alpha = 0.78f * mix),
-                    style = Stroke(width = 1.6f, join = StrokeJoin.Round)
+                    color = if (dark) Color(0xFF7DD3FC).copy(alpha = 0.82f * mix) else Color(0xFF0284C7).copy(alpha = 0.78f * mix),
+                    style = Stroke(width = 1.4f, join = StrokeJoin.Round)
                 )
             }
         }
 
+        // Subtle sphere outline + luminous blue atmospheric glow along the bottom horizon arc
         drawCircle(
-            color = if (dark) Color(0x28FFFFFF) else Color(0x220F172A),
+            color = if (dark) Color(0x1E93C5FD) else Color(0x220F172A),
             radius = radius,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.4f)
+            style = Stroke(width = 1.1f)
+        )
+        val arcTopLeft = Offset(cx - radius, cy - radius)
+        val arcSize = Size(radius * 2f, radius * 2f)
+        val horizonAlpha = if (dark) 1.0f else 0.65f
+        drawArc(
+            color = Color(0xFF3B82F6).copy(alpha = 0.14f * horizonAlpha),
+            startAngle = 22f,
+            sweepAngle = 136f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 16f, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = Color(0xFF60A5FA).copy(alpha = 0.28f * horizonAlpha),
+            startAngle = 30f,
+            sweepAngle = 120f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 6.5f, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = Color(0xFF93C5FD).copy(alpha = 0.68f * horizonAlpha),
+            startAngle = 38f,
+            sweepAngle = 104f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 2.0f, cap = StrokeCap.Round)
         )
 
         // Disconnected overview: show all server location dots + best ping pills
@@ -413,15 +474,42 @@ fun RealWorldGlobe(
             }
 
             if (z3 > 0.0) {
-                val accent = if (dark) Color(0xFF3B82F6) else Color(0xFF247BD4)
-                drawCircle(accent.copy(alpha = 0.25f * mix), radius = 18f, center = Offset(primarySx, primarySy))
-                drawCircle(Color.White.copy(alpha = mix), radius = 6.5f, center = Offset(primarySx, primarySy))
-                drawCircle(accent.copy(alpha = mix), radius = 4.5f, center = Offset(primarySx, primarySy))
+                val accent = if (dark) Color(0xFF60A5FA) else Color(0xFF247BD4)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(accent.copy(alpha = 0.45f * mix), Color.Transparent),
+                        center = Offset(primarySx, primarySy),
+                        radius = 26f
+                    ),
+                    radius = 26f,
+                    center = Offset(primarySx, primarySy)
+                )
+                drawCircle(Color.White.copy(alpha = 0.92f * mix), radius = 7.5f, center = Offset(primarySx, primarySy))
+                drawCircle(accent.copy(alpha = mix), radius = 5.0f, center = Offset(primarySx, primarySy))
 
                 val label = highlightedCountry?.name?.ifBlank { countryName } ?: countryName
                 if (label.isNotBlank()) {
+                    val flag = countryCodeToFlagEmoji(activeCode)
+                    val display = if (flag.isNotEmpty()) "$flag  $label" else label
                     labelPaint.alpha = (255 * mix).toInt()
-                    drawContext.canvas.nativeCanvas.drawText(label, primarySx, primarySy + 42f, labelPaint)
+                    countryPillBgPaint.alpha = ((if (dark) 215 else 235) * mix).toInt()
+                    countryPillBorderPaint.alpha = ((if (dark) 68 else 42) * mix).toInt()
+                    val textWidth = labelPaint.measureText(display)
+                    val padH = 26f
+                    val pillH = 54f
+                    val pillTop = primarySy + 22f
+                    val pillRect = android.graphics.RectF(
+                        primarySx - textWidth * 0.5f - padH,
+                        pillTop,
+                        primarySx + textWidth * 0.5f + padH,
+                        pillTop + pillH
+                    )
+                    val nc = drawContext.canvas.nativeCanvas
+                    nc.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, countryPillBgPaint)
+                    nc.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, countryPillBorderPaint)
+                    val fm = labelPaint.fontMetrics
+                    val textY = pillRect.centerY() - (fm.ascent + fm.descent) * 0.5f
+                    nc.drawText(display, pillRect.centerX(), textY, labelPaint)
                 }
             }
         }

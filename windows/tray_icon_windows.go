@@ -245,8 +245,8 @@ func scaleImageBilinear(src image.Image, dstW, dstH int) *image.NRGBA {
 func makeOverlayBadgeImage(size int, fill color.NRGBA) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	cx, cy := float64(size)*0.5, float64(size)*0.5
-	outerR := float64(size) * 0.44
-	innerR := float64(size) * 0.31
+	outerR := float64(size) * 0.29
+	innerR := float64(size) * 0.21
 	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 
 	blend := func(x, y int, src color.NRGBA, cov float64) {
@@ -292,9 +292,9 @@ func makeOverlayBadgeImage(size int, fill color.NRGBA) *image.NRGBA {
 func drawStatusBadge(img *image.NRGBA, fill color.NRGBA) {
 	b := img.Bounds()
 	w, h := float64(b.Dx()), float64(b.Dy())
-	cx, cy := w*0.76, h*0.24
-	outerR := w * 0.24
-	innerR := w * 0.165
+	cx, cy := w*0.80, h*0.20
+	outerR := w * 0.165
+	innerR := w * 0.115
 	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 
 	blend := func(x, y int, src color.NRGBA, cov float64) {

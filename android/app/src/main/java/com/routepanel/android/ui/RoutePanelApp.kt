@@ -4,11 +4,15 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -186,71 +191,93 @@ fun RoutePanelApp(
             Triple("Главная", Icons.Outlined.Public, 0),
             Triple("Серверы", Icons.Outlined.Dns, 1),
             Triple("Правила", Icons.AutoMirrored.Outlined.AltRoute, 2),
-            Triple("Логи", Icons.Outlined.Terminal, 3),
+            Triple("Домены", Icons.Outlined.WebAsset, 3),
             Triple("Настройки", Icons.Outlined.Settings, 4)
         )
         Scaffold(
             containerColor = p.page,
             topBar = {
-                Column(Modifier.fillMaxWidth().background(p.page).statusBarsPadding()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(top = 8.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    RpGlassPill(
+                        p = p,
+                        color = p.glassBg,
+                        borderColor = p.glassBorder
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            RoutePanelLogo(style = state.appIcon, size = 28.dp)
-                            Text("RoutePanel", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = p.ink, letterSpacing = (-0.4).sp)
-                        }
-                        Surface(
-                            onClick = {
-                                repository.update { it.copy(theme = if (p.isDark) "light" else "dark") }
-                            },
-                            shape = CircleShape,
-                            color = p.page,
-                            border = BorderStroke(1.dp, p.line),
-                            modifier = Modifier.size(34.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    if (p.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                                    contentDescription = "Тема",
-                                    modifier = Modifier.size(17.dp),
-                                    tint = p.ink
-                                )
-                            }
+                            RoutePanelLogo(style = state.appIcon, size = 24.dp)
+                            Text(
+                                "RoutePanel",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = p.ink,
+                                letterSpacing = (-0.3).sp
+                            )
                         }
                     }
-                    HorizontalDivider(color = p.line, thickness = 1.dp)
                 }
             },
             bottomBar = {
                 if (!isWide) {
-                    Column(Modifier.fillMaxWidth().background(p.cream).navigationBarsPadding()) {
-                        HorizontalDivider(color = p.line, thickness = 1.dp)
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceAround
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        RpGlassPill(
+                            p = p,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(30.dp),
+                            color = p.glassDockBg,
+                            borderColor = p.glassBorder
                         ) {
-                            navItems.forEach { (label, icon, idx) ->
-                                val active = tab == idx
-                                Surface(
-                                    onClick = { tab = idx },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (active) p.page else Color.Transparent,
-                                    border = if (active) BorderStroke(1.dp, p.line) else null
-                                ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceAround,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                navItems.forEach { (label, icon, idx) ->
+                                    val active = tab == idx
+                                    val activeColor = Color(0xFF4F94FF)
+                                    val tint = if (active) activeColor else p.muted
                                     Column(
-                                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { tab = idx }
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(icon, label, Modifier.size(20.dp), tint = if (active) p.ink else p.muted)
+                                        Icon(icon, label, Modifier.size(21.dp), tint = tint)
                                         Text(
                                             label,
                                             fontSize = 10.sp,
                                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (active) p.ink else p.muted
+                                            color = tint,
+                                            maxLines = 1
+                                        )
+                                        Box(
+                                            Modifier
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(if (active) activeColor else Color.Transparent)
                                         )
                                     }
                                 }
@@ -262,39 +289,59 @@ fun RoutePanelApp(
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
                 if (isWide) {
-                    Row(Modifier.fillMaxHeight().background(p.cream).navigationBarsPadding()) {
-                        Column(
-                            Modifier.width(84.dp).fillMaxHeight().padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .navigationBarsPadding()
+                            .padding(start = 12.dp, top = 8.dp, bottom = 12.dp)
+                    ) {
+                        RpGlassPill(
+                            p = p,
+                            shape = RoundedCornerShape(26.dp),
+                            color = p.glassDockBg,
+                            borderColor = p.glassBorder,
+                            modifier = Modifier.width(78.dp).fillMaxHeight()
                         ) {
-                            navItems.forEach { (label, icon, idx) ->
-                                val active = tab == idx
-                                Surface(
-                                    onClick = { tab = idx },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (active) p.page else Color.Transparent,
-                                    border = if (active) BorderStroke(1.dp, p.line) else null,
-                                    modifier = Modifier.width(68.dp)
-                                ) {
+                            Column(
+                                Modifier.fillMaxSize().padding(vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                navItems.forEach { (label, icon, idx) ->
+                                    val active = tab == idx
+                                    val activeColor = Color(0xFF4F94FF)
+                                    val tint = if (active) activeColor else p.muted
                                     Column(
-                                        Modifier.padding(vertical = 8.dp),
+                                        modifier = Modifier
+                                            .width(64.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { tab = idx }
+                                            )
+                                            .padding(vertical = 6.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(icon, label, Modifier.size(21.dp), tint = if (active) p.ink else p.muted)
+                                        Icon(icon, label, Modifier.size(21.dp), tint = tint)
                                         Text(
                                             label,
                                             fontSize = 10.sp,
                                             maxLines = 1,
                                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (active) p.ink else p.muted
+                                            color = tint
+                                        )
+                                        Box(
+                                            Modifier
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(if (active) activeColor else Color.Transparent)
                                         )
                                     }
                                 }
                             }
                         }
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(p.line))
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
@@ -523,78 +570,128 @@ private fun HomeScreen(
     }
 
     val controlsBlock: @Composable (Modifier) -> Unit = { mod ->
+        val glowAlpha by animateFloatAsState(
+            targetValue = when {
+                runtime.connected -> 1f
+                runtime.connecting -> 0.55f
+                else -> 0f
+            },
+            animationSpec = tween(320),
+            label = "power_glow"
+        )
         Column(
             modifier = mod,
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
         ) {
-            // Single sleek server selector pill
-            Surface(
-                onClick = onOpenServers,
-                shape = RoundedCornerShape(30.dp),
-                color = p.panel,
-                border = BorderStroke(1.dp, p.line)
+            // Frosted glass server selector pill
+            RpGlassPill(
+                p = p,
+                color = p.glassBg,
+                borderColor = p.glassBorder,
+                onClick = onOpenServers
             ) {
                 Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
-                        Modifier.size(8.dp).clip(CircleShape)
-                            .background(if (runtime.connected) p.accent else p.muted.copy(alpha = 0.45f))
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (runtime.connected) Color(0xFF4F94FF) else p.muted.copy(alpha = 0.5f))
                     )
                     Text(
                         active?.name ?: "Выберите сервер",
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = p.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (active != null) {
-                        Text(active.shortProto, fontSize = 11.sp, color = p.muted, fontWeight = FontWeight.Medium)
+                        Text("·", fontSize = 13.sp, color = p.muted.copy(alpha = 0.7f))
+                        Text(active.shortProto, fontSize = 12.sp, color = p.muted, fontWeight = FontWeight.Medium)
                     }
                     Icon(Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = p.muted)
                 }
             }
 
-            // Tactile circular mobile power button with subtle halo ring
-            Box(contentAlignment = Alignment.Center) {
-                if (runtime.connected || runtime.connecting) {
-                    Box(
-                        Modifier.size(86.dp).clip(CircleShape)
-                            .background(p.accent.copy(alpha = if (runtime.connected) 0.16f else 0.10f))
-                    )
-                }
-                Surface(
-                    onClick = onToggleConnect,
-                    shape = CircleShape,
-                    color = if (runtime.connected) p.accent else if (runtime.connecting) p.accent.copy(alpha = 0.65f) else p.controlBg,
-                    border = BorderStroke(1.5.dp, if (runtime.connected) p.accent else p.lineStrong),
-                    modifier = Modifier.size(70.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Outlined.PowerSettingsNew,
-                            contentDescription = "Питание",
-                            modifier = Modifier.size(30.dp),
-                            tint = if (runtime.connected || runtime.connecting) Color.White else p.controlFg
+            // Volumetric glowing blue power button
+            Box(
+                modifier = Modifier.size(118.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (glowAlpha > 0.01f) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(
+                                    Color(0xFF3B82F6).copy(alpha = 0.44f * glowAlpha),
+                                    Color(0xFF60A5FA).copy(alpha = 0.16f * glowAlpha),
+                                    Color.Transparent
+                                )
+                            )
                         )
                     }
                 }
+                val btnBrush = when {
+                    runtime.connected -> Brush.verticalGradient(
+                        listOf(Color(0xFF63ADFF), Color(0xFF3B82F6), Color(0xFF2062DA))
+                    )
+                    runtime.connecting -> Brush.verticalGradient(
+                        listOf(Color(0xFF60A5FA).copy(alpha = 0.75f), Color(0xFF2563EB).copy(alpha = 0.85f))
+                    )
+                    p.isDark -> Brush.verticalGradient(
+                        listOf(Color(0xFF252D3D), Color(0xFF171D28))
+                    )
+                    else -> Brush.verticalGradient(
+                        listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                    )
+                }
+                val btnBorder = when {
+                    runtime.connected -> Color(0x8893C5FD)
+                    runtime.connecting -> Color(0x6660A5FA)
+                    else -> p.glassBorder
+                }
+                Box(
+                    modifier = Modifier
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .background(btnBrush)
+                        .border(1.2.dp, btnBorder, CircleShape)
+                        .clickable(onClick = onToggleConnect),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (runtime.connected || runtime.connecting) {
+                        Canvas(Modifier.size(48.dp)) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    listOf(Color.White.copy(alpha = 0.24f), Color.Transparent)
+                                )
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Outlined.PowerSettingsNew,
+                        contentDescription = "Питание",
+                        modifier = Modifier.size(32.dp),
+                        tint = Color.White
+                    )
+                }
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     when {
                         runtime.connected -> "Подключено"
                         runtime.connecting -> "Подключение…"
                         else -> "Отключено"
                     },
-                    fontSize = 13.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (runtime.connected) p.accent else p.ink
+                    color = if (runtime.connected) Color(0xFF60A5FA) else p.ink
                 )
                 val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
                 val activePingStr = if (runtime.connected && active != null) pings[active.id]?.takeIf { it.isNotBlank() && it != "…" } else null
@@ -605,35 +702,26 @@ private fun HomeScreen(
                         append("  ·  ↓ ").append(formatSpeedMbps(runtime.downMbps))
                         append("  ·  ↑ ").append(formatSpeedMbps(runtime.upMbps))
                     },
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = p.muted
                 )
             }
 
-            // Compact routing mode bar right on Home (zero scroll)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("rules" to "По правилам", "proxy" to "Всё через VPN", "direct" to "Напрямую").forEach { (key, title) ->
-                    val sel = state.mode == key
-                    Surface(
-                        onClick = { onSelectMode(key) },
-                        shape = RoundedCornerShape(30.dp),
-                        color = if (sel) p.controlBg else p.panel,
-                        border = BorderStroke(1.dp, if (sel) p.controlBg else p.line),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
-                            Text(title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = if (sel) p.controlFg else p.muted, maxLines = 1)
-                        }
-                    }
-                }
-            }
+            // Glassmorphism 2-mode segmented control
+            RpGlassSegmentedControl(
+                p = p,
+                options = listOf("rules" to "По правилам", "proxy" to "Всё через VPN"),
+                selectedKey = if (state.mode == "proxy") "proxy" else "rules",
+                onSelect = onSelectMode,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+            )
         }
     }
 
     if (isWide) {
         // Two-pane balanced layout for unfolded Fold / tablet screens
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
@@ -641,11 +729,11 @@ private fun HomeScreen(
             controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
         }
     } else {
-        // Compact folded phone: zero-scroll vertical layout
+        // Compact phone: zero-scroll vertical layout with globe & frosted glass controls
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             globeBlock(Modifier.fillMaxWidth().weight(1f))
             controlsBlock(Modifier.fillMaxWidth())
