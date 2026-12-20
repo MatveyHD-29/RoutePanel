@@ -77,6 +77,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	var endpoints []object
 	tags := map[string]string{"DIRECT": "direct", "REJECT": "reject", "REJECT-DROP": "reject", "PROXY": "proxy"}
 	selected := ""
+	selectedType := ""
 	var allProfileTags []string
 	for _, profile := range s.Profiles {
 		tag := "node-" + profile.ID
@@ -98,6 +99,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 		if selected == "" || profile.ID == s.ActiveProfile {
 			selected = tag
+			selectedType, _ = profile.Outbound["type"].(string)
 		}
 	}
 	var docs []document
@@ -108,7 +110,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			}
 		}
 		for _, doc := range s.Documents {
-			if doc.Name == s.ActiveDoc {
+			if doc.Name == s.ActiveDoc && doc.Enabled {
 				docs = append(docs, doc)
 				break
 			}
@@ -137,6 +139,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 				outbounds = append(outbounds, outbound)
 				if selected == "" {
 					selected = tag
+					selectedType, _ = outbound["type"].(string)
 				}
 			case "proxy group":
 				groupLines = append(groupLines, line)
@@ -333,9 +336,12 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		added[groupTag] = true
 		outbounds = append(outbounds, settings)
 	}
+	selectedIsHTTP := strings.EqualFold(selectedType, "http")
 	strategy := s.DNSStrategy
-	if strategy == "" {
-		strategy = "ipv4_only"
+	if strategy == "" || selectedIsHTTP || s.Capture == "tun" {
+		if strategy != "prefer_ipv6" || selectedIsHTTP {
+			strategy = "ipv4_only"
+		}
 	}
 	dns := object{
 		"servers":  []object{{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"}},
@@ -347,6 +353,9 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	if s.Mode == "rules" {
 		var primaryDNS string
 		dns, primaryDNS, resolveWithRules = compileDNS(general, hostLines, &result, strategy)
+		if selectedIsHTTP || (s.Capture == "tun" && dns["strategy"] != "prefer_ipv6") {
+			dns["strategy"] = "ipv4_only"
+		}
 		if s.Capture == "tun" {
 			// Avoid local system DNS inside TUN to prevent a routing/DNS loop.
 			if servers, ok := dns["servers"].([]object); ok {
@@ -385,8 +394,23 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			}
 			dns["final"] = "dns-remote"
 			defaultResolver = "dns-direct"
-		} else if !resolveWithRules || general["dns-server"] == "" || strings.EqualFold(strings.TrimSpace(general["dns-server"]), "system") {
+		} else if selectedIsHTTP || !resolveWithRules || general["dns-server"] == "" || strings.EqualFold(strings.TrimSpace(general["dns-server"]), "system") {
 			dns["final"] = "dns-remote"
+			// Strip direct UDP evaluate catch-all rules so proxied DNS goes through DoH dns-remote.
+			if existing, ok := dns["rules"].([]object); ok {
+				var kept []object
+				for _, r := range existing {
+					if r["action"] == "evaluate" || r["action"] == "respond" {
+						continue
+					}
+					kept = append(kept, r)
+				}
+				if len(kept) > 0 {
+					dns["rules"] = kept
+				} else {
+					delete(dns, "rules")
+				}
+			}
 			defaultResolver = "local"
 			if s.Capture == "tun" {
 				defaultResolver = "dns-direct"
@@ -425,6 +449,9 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	}
 	if s.Mode != "direct" && selected != "" {
 		rules = append(rules, object{"protocol": "quic", "action": "reject"})
+		if selectedIsHTTP {
+			rules = append(rules, object{"network": "udp", "action": "reject"})
+		}
 	}
 	if s.Capture == "tun" {
 		addresses := []string{"172.31.252.1/30"}

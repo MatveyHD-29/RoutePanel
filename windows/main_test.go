@@ -102,8 +102,9 @@ func TestCompilePerformanceDefaults(t *testing.T) {
 	}
 
 	doc := document{
-		Name: "test.conf",
-		Text: "[Rule]\nDOMAIN-SUFFIX,example.com,PROXY\nFINAL,DIRECT\n[URL Rewrite]\n^http://a.example/ https://b.example/ 302\n",
+		Name:    "test.conf",
+		Text:    "[Rule]\nDOMAIN-SUFFIX,example.com,PROXY\nFINAL,DIRECT\n[URL Rewrite]\n^http://a.example/ https://b.example/ 302\n",
+		Enabled: true,
 	}
 	s := state{
 		Mode:             "rules",
@@ -245,8 +246,9 @@ func TestCompileGlobalModeStripsAllRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := document{
-		Name: "rules.conf",
-		Text: "[General]\nalways-reject-url-rewrite = true\n[Proxy Group]\nG = select, DIRECT, S1\n[Rule]\nDOMAIN-SUFFIX,blocked.example,REJECT\nDOMAIN-SUFFIX,direct.example,DIRECT\nFINAL,DIRECT\n[URL Rewrite]\n^http://ad.example/ - reject\n",
+		Name:    "rules.conf",
+		Text:    "[General]\nalways-reject-url-rewrite = true\n[Proxy Group]\nG = select, DIRECT, S1\n[Rule]\nDOMAIN-SUFFIX,blocked.example,REJECT\nDOMAIN-SUFFIX,direct.example,DIRECT\nFINAL,DIRECT\n[URL Rewrite]\n^http://ad.example/ - reject\n",
+		Enabled: true,
 	}
 	s := state{
 		Mode:          "proxy",
@@ -383,7 +385,7 @@ func TestSingBoxCheckCompiledConfigs(t *testing.T) {
 				ActiveProfile: p1.ID,
 				Profiles:      []profile{p1},
 				ActiveDoc:     "test.conf",
-				Documents:     []document{{Name: "test.conf", Text: conf}},
+				Documents:     []document{{Name: "test.conf", Text: conf, Enabled: true}},
 			}
 			c := compile(s, 10808, 9090, "sec")
 			data, err := json.MarshalIndent(c.Config, "", "  ")
@@ -401,4 +403,133 @@ func TestSingBoxCheckCompiledConfigs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompileHTTPProxyTUNAndDisabledRulesDoc(t *testing.T) {
+	httpProf := profile{
+		ID:       "http1",
+		Name:     "HTTP Exit",
+		Outbound: object{"type": "http", "server": "198.51.100.42", "server_port": 3128},
+	}
+	vlessProf, err := parseProfile("vless://18849be5-60be-468f-ad9c-9f60b0d70555@198.51.100.43:443?encryption=none&security=tls&sni=example.com#VLESS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := strings.Join([]string{
+		"[General]",
+		"dns-server = system,94.140.14.14,94.140.15.15",
+		"[Rule]",
+		"DOMAIN-SUFFIX,direct.example,DIRECT",
+		"FINAL,PROXY",
+	}, "\n")
+
+	singBox, _ := filepath.Abs("sing-box.exe")
+	_, hasSingBox := os.Stat(singBox)
+	tmp := t.TempDir()
+
+	// 1. HTTP proxy in TUN mode (both rules and proxy): DoH remote DNS (not UDP), ipv4_only,
+	// hijack-dns before UDP reject, ip_is_private before UDP reject.
+	for _, mode := range []string{"rules", "proxy"} {
+		t.Run("http_tun_"+mode, func(t *testing.T) {
+			s := state{
+				Mode:          mode,
+				Capture:       "tun",
+				DNSStrategy:   "prefer_ipv4",
+				ActiveProfile: httpProf.ID,
+				Profiles:      []profile{httpProf},
+				ActiveDoc:     "rules.conf",
+				Documents:     []document{{Name: "rules.conf", Text: conf, Enabled: true}},
+			}
+			c := compile(s, 10808, 9090, "sec")
+			dns := c.Config["dns"].(object)
+			if dns["strategy"] != "ipv4_only" {
+				t.Fatalf("expected dns.strategy=ipv4_only for HTTP proxy in TUN, got %v", dns["strategy"])
+			}
+			if dns["final"] != "dns-remote" {
+				t.Fatalf("expected dns.final=dns-remote, got %v", dns["final"])
+			}
+			var remoteSrv object
+			for _, srv := range dns["servers"].([]object) {
+				if srv["tag"] == "dns-remote" {
+					remoteSrv = srv
+					break
+				}
+			}
+			if remoteSrv == nil || remoteSrv["detour"] != "proxy" || (remoteSrv["type"] != "https" && remoteSrv["type"] != "tls") {
+				t.Fatalf("expected TCP DoH/DoT dns-remote with detour=proxy, got %v", remoteSrv)
+			}
+			rules := c.Config["route"].(object)["rules"].([]object)
+			hijackIdx, privateIdx, udpRejectIdx := -1, -1, -1
+			for i, r := range rules {
+				if r["action"] == "hijack-dns" && hijackIdx == -1 {
+					hijackIdx = i
+				}
+				if r["type"] == "logical" && r["outbound"] == "direct" && privateIdx == -1 {
+					privateIdx = i
+				}
+				if r["network"] == "udp" && r["action"] == "reject" && udpRejectIdx == -1 {
+					udpRejectIdx = i
+				}
+			}
+			if hijackIdx < 0 || privateIdx < 0 || udpRejectIdx < 0 {
+				t.Fatalf("expected hijack-dns (%d), ip_is_private (%d), and udp reject (%d)", hijackIdx, privateIdx, udpRejectIdx)
+			}
+			if !(hijackIdx < udpRejectIdx && privateIdx < udpRejectIdx) {
+				t.Fatalf("expected hijack-dns (%d) and ip_is_private (%d) before udp reject (%d)", hijackIdx, privateIdx, udpRejectIdx)
+			}
+			if hasSingBox == nil {
+				data, err := json.MarshalIndent(c.Config, "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfgPath := filepath.Join(tmp, "http_tun_"+mode+".json")
+				if err := os.WriteFile(cfgPath, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if out, err := exec.Command(singBox, "check", "-c", cfgPath).CombinedOutput(); err != nil {
+					t.Fatalf("sing-box check failed: %v\n%s", err, string(out))
+				}
+			}
+		})
+	}
+
+	// 2. UDP-capable proxy (VLESS): must NOT add blanket network=udp reject.
+	t.Run("vless_tun_keeps_udp", func(t *testing.T) {
+		s := state{
+			Mode:          "rules",
+			Capture:       "tun",
+			ActiveProfile: vlessProf.ID,
+			Profiles:      []profile{vlessProf},
+			ActiveDoc:     "rules.conf",
+			Documents:     []document{{Name: "rules.conf", Text: conf, Enabled: true}},
+		}
+		c := compile(s, 10808, 9090, "sec")
+		for _, r := range c.Config["route"].(object)["rules"].([]object) {
+			if r["network"] == "udp" && r["action"] == "reject" {
+				t.Fatalf("UDP-capable VLESS outbound must not reject all UDP: %v", r)
+			}
+		}
+	})
+
+	// 3. Disabled active rules document (Enabled: false): must NOT apply its rules.
+	t.Run("disabled_active_doc_ignored", func(t *testing.T) {
+		s := state{
+			Mode:          "rules",
+			Capture:       "tun",
+			ActiveProfile: httpProf.ID,
+			Profiles:      []profile{httpProf},
+			ActiveDoc:     "rules.conf",
+			Documents:     []document{{Name: "rules.conf", Text: conf, Enabled: false}},
+		}
+		c := compile(s, 10808, 9090, "sec")
+		for _, r := range c.Config["route"].(object)["rules"].([]object) {
+			if sfx, ok := r["domain_suffix"].([]string); ok {
+				for _, d := range sfx {
+					if d == "direct.example" {
+						t.Fatalf("rules from disabled ActiveDoc must not be applied: %v", r)
+					}
+				}
+			}
+		}
+	})
 }

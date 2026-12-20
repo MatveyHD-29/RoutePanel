@@ -25,7 +25,7 @@ func TestImportShadowrocketDocument(t *testing.T) {
 	if err := app.load(); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.putDocument(document{Name: "example.conf", Text: source}); err != nil {
+	if err := app.putDocument(document{Name: "example.conf", Text: source, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	module := document{Name: "local.module", Text: "[Rule]\nDOMAIN,blocked.example,REJECT", Enabled: true}
@@ -131,7 +131,7 @@ func TestCoreRouting(t *testing.T) {
 		"[Rule]\nIP-CIDR,192.0.2.0/24,DIRECT\nDOMAIN-SUFFIX,localhost,VLESS\nUSER-AGENT,Line*,VLESS\nUSER-AGENT,Denied*,REJECT\nUSER-AGENT,ChainQA*,Fallback\nUSER-AGENT,ManualQA*,Manual\nIP-CIDR,127.0.0.1/32,SOCKS5,no-resolve\nDOMAIN,blocked.example,REJECT\nFINAL,REJECT\n" +
 		"[URL Rewrite]\n'^http://redirect.example(/.*)' 'https://example.com$1' 302\n"
 	s := state{Mode: "rules", Capture: "local", ActiveDoc: "fixture.conf", Profiles: []profile{vless, socks, chain, unavailable},
-		Documents: []document{{Name: "fixture.conf", Text: conf}}}
+		Documents: []document{{Name: "fixture.conf", Text: conf, Enabled: true}}}
 	app := &application{dir: dir, binary: binary}
 	e, err := app.startEngine(ctx, s)
 	if err != nil {
@@ -295,7 +295,7 @@ func TestDNSFallbackRouting(t *testing.T) {
 		"[Host]\nalias.example.test=127.0.0.1\n" +
 		"[Rule]\nIP-CIDR,127.0.0.0/8,DIRECT\nFINAL,REJECT\n"
 	s := state{Mode: "rules", Capture: "local", ActiveDoc: "test.conf",
-		Documents: []document{{Name: "test.conf", Text: conf}}}
+		Documents: []document{{Name: "test.conf", Text: conf, Enabled: true}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	e, err := app.startEngine(ctx, s)

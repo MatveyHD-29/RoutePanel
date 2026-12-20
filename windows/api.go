@@ -812,10 +812,12 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		}
 		return nil, fmt.Errorf("файл конфигурации не найден")
 	case "active-document":
-		if slices.IndexFunc(app.state.Documents, func(d document) bool { return d.Name == input.Name }) < 0 {
+		idx := slices.IndexFunc(app.state.Documents, func(d document) bool { return d.Name == input.Name })
+		if idx < 0 {
 			return nil, fmt.Errorf("конфигурация не найдена")
 		}
 		app.state.ActiveDoc = input.Name
+		app.state.Documents[idx].Enabled = true
 	case "quick-rule":
 		fields := strings.SplitN(input.Text, "\n", 2)
 		if len(fields) != 2 || !validHostName(fields[0]) || strings.ContainsAny(fields[1], ",\r\n") {
@@ -828,7 +830,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		}
 		index := slices.IndexFunc(app.state.Documents, func(d document) bool { return d.Name == app.state.ActiveDoc })
 		if index < 0 {
-			if err := app.putDocument(document{Name: "local.conf", Text: "[Rule]\nFINAL,DIRECT\n"}); err != nil {
+			if err := app.putDocument(document{Name: "local.conf", Text: "[Rule]\nFINAL,DIRECT\n", Enabled: true}); err != nil {
 				return nil, err
 			}
 			index = len(app.state.Documents) - 1
@@ -845,7 +847,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 func (app *application) ensureActiveConfig() (*document, error) {
 	index := slices.IndexFunc(app.state.Documents, func(d document) bool { return d.Name == app.state.ActiveDoc })
 	if index < 0 {
-		if err := app.putDocument(document{Name: "local.conf", Text: "[Rule]\nFINAL,PROXY\n"}); err != nil {
+		if err := app.putDocument(document{Name: "local.conf", Text: "[Rule]\nFINAL,PROXY\n", Enabled: true}); err != nil {
 			return nil, err
 		}
 		index = len(app.state.Documents) - 1
@@ -1201,7 +1203,7 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		if !strings.HasSuffix(strings.ToLower(name), ".conf") {
 			name += ".conf"
 		}
-		_ = app.putDocument(document{Name: name, Text: confText})
+		_ = app.putDocument(document{Name: name, Text: confText, Enabled: true})
 		app.state.ActiveDoc = name
 	}
 	if len(winState.Modules) > 0 {

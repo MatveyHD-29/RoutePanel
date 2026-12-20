@@ -1470,7 +1470,7 @@ function importFiles() {
         return;
       }
       try {
-        await act({action:"document", name:file.name,text:await file.text()});
+        await act({action:"document", name:file.name, text:await file.text(), enabled:true});
         count++;
       } catch (error) {
         notify(error.message,true);
@@ -1487,7 +1487,7 @@ function newConfig() {
   dialog("Новая конфигурация",[["Имя файла",name]],async () => {
     const file = name.value.trim() || "local.conf";
     if ((model.settings.documents || []).some(doc => doc.name === file)) throw new Error("Файл с таким именем уже есть");
-    await act({action:"document",name:file,text:"[Rule]\nFINAL,DIRECT\n"});
+    await act({action:"document",name:file,text:"[Rule]\nFINAL,DIRECT\n",enabled:true});
     openDoc(file);
   },"Создать");
 }

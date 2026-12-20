@@ -88,7 +88,7 @@ func TestProxyGroupEditorPreservesConfigurationAndSubscriptionOrder(t *testing.T
 	updated = strings.ReplaceAll(updated, ", ignored=retain", "")
 	s := state{
 		Mode: "rules", Capture: "local", ActiveDoc: "settings.conf",
-		Documents:     []document{{Name: "settings.conf", Text: updated}},
+		Documents:     []document{{Name: "settings.conf", Text: updated, Enabled: true}},
 		Subscriptions: []subscription{{ID: "sub-id", Name: "Subscription"}},
 		Profiles: []profile{
 			{ID: "old", Name: "Old", Outbound: object{"type": "socks"}},

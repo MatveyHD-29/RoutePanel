@@ -187,8 +187,9 @@ func TestWireGuardAndGeositeCompile(t *testing.T) {
 
 	// 3. Compile WireGuard + GEOSITE into sing-box config
 	doc := document{
-		Name: "geo.conf",
-		Text: "[Rule]\nGEOSITE,category-ru,DIRECT\nGEOSITE,youtube,PROXY\nFINAL,PROXY\n",
+		Name:    "geo.conf",
+		Text:    "[Rule]\nGEOSITE,category-ru,DIRECT\nGEOSITE,youtube,PROXY\nFINAL,PROXY\n",
+		Enabled: true,
 	}
 	s := state{
 		Mode:          "rules",
@@ -276,8 +277,9 @@ func TestDeletedServerFallbackAndWireGuardEdit(t *testing.T) {
 		ActiveProfile: p1.ID,
 		Profiles:      []profile{p1},
 		Documents: []document{{
-			Name: "rules.conf",
-			Text: "[Rule]\n# @group Сервис | OldDeletedServer | enabled=true | icon=globe\nDOMAIN-SUFFIX,example.com,OldDeletedServer\n# @endgroup\nFINAL,PROXY\n",
+			Name:    "rules.conf",
+			Text:    "[Rule]\n# @group Сервис | OldDeletedServer | enabled=true | icon=globe\nDOMAIN-SUFFIX,example.com,OldDeletedServer\n# @endgroup\nFINAL,PROXY\n",
+			Enabled: true,
 		}},
 	}
 	c := compile(s, 10808, 9090, "sec")

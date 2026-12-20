@@ -266,7 +266,7 @@ object ConfManager {
         if (useRemoteDns) {
             // Reject QUIC (UDP 443) so YouTube/Chrome fall back to TCP/HTTPS through proxy without region leaks
             rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
-            if (activeIsHttp && state.mode == "proxy") {
+            if (activeIsHttp) {
                 rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))
             }
         }
