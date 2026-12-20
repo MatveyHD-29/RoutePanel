@@ -297,7 +297,7 @@ class RoutePanelVpnService : VpnService() {
 
                 val builder = Builder()
                     .setSession("RoutePanel")
-                    .setMtu(1400)
+                    .setMtu(9000)
                     .addAddress("10.10.10.2", 30)
                     .addRoute("0.0.0.0", 0)
                     .addAddress("fdfe:dcba:9876::1", 126)
@@ -330,15 +330,15 @@ class RoutePanelVpnService : VpnService() {
                 tproxyConf.writeText(
                     """
                     tunnel:
-                      mtu: 1400
+                      mtu: 9000
                     socks5:
                       port: $proxyPort
                       address: 127.0.0.1
                       udp: 'udp'
                     misc:
                       task-stack-size: 81920
-                      connect-timeout: 5000
-                      read-write-timeout: 60000
+                      connect-timeout: 15000
+                      read-write-timeout: 120000
                       log-level: warn
                     """.trimIndent() + "\n"
                 )

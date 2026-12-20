@@ -211,7 +211,7 @@ object ConfManager {
             // Mobile LTE/5G networks often drop TCP Fast Open SYN+data packets
             ob.remove("tcp_fast_open")
             if (ob.optString("type") in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls")) {
-                if (!ob.has("connect_timeout")) ob.put("connect_timeout", "5s")
+                if (!ob.has("connect_timeout")) ob.put("connect_timeout", "15s")
                 if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
                 if (!ob.has("tcp_keep_alive_interval")) ob.put("tcp_keep_alive_interval", "15s")
             }
@@ -259,7 +259,12 @@ object ConfManager {
         )
 
         val rawRules = mutableListOf<JSONObject>()
-        rawRules.add(JSONObject().put("action", "sniff").put("timeout", "300ms"))
+        rawRules.add(
+            JSONObject()
+                .put("action", "sniff")
+                .put("sniffer", JSONArray().put("http").put("tls").put("dns"))
+                .put("timeout", "300ms")
+        )
         rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         rawRules.add(JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"))
         rawRules.add(JSONObject().put("ip_version", 6).put("action", "reject"))

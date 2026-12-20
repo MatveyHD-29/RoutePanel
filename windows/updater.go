@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	appVersion = "2.3.3"
+	appVersion = "2.3.4"
 	githubRepo = "MatveyHD-29/RoutePanel"
 )
 

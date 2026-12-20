@@ -431,7 +431,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	inbounds := []object{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port, "tcp_fast_open": true}}
 	route := object{"auto_detect_interface": s.Capture == "tun", "default_domain_resolver": defaultResolver, "final": "direct"}
 	rules := []object{
-		{"inbound": []string{"tun-in"}, "action": "sniff", "timeout": "300ms"},
+		{"inbound": []string{"tun-in"}, "action": "sniff", "sniffer": []string{"http", "tls", "dns"}, "timeout": "300ms"},
 		{"protocol": "dns", "action": "hijack-dns"},
 		{
 			"type":     "logical",
@@ -464,7 +464,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 		mtu := s.TUNMTU
 		if mtu < 1280 || mtu > 9000 {
-			mtu = 1400
+			mtu = 1500
 		}
 		excludeSet := make(map[string]bool)
 		var excludeRoutes []string
@@ -642,13 +642,13 @@ func tuneOutbound(outbound object) {
 	if !contains([]string{"http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive"}, kind) {
 		return
 	}
-	if kind == "http" || kind == "socks" {
+	if kind == "socks" {
 		if _, exists := outbound["tcp_fast_open"]; !exists {
 			outbound["tcp_fast_open"] = true
 		}
 	}
 	if _, exists := outbound["connect_timeout"]; !exists {
-		outbound["connect_timeout"] = "5s"
+		outbound["connect_timeout"] = "15s"
 	}
 	if _, exists := outbound["tcp_keep_alive"]; !exists {
 		outbound["tcp_keep_alive"] = "30s"
