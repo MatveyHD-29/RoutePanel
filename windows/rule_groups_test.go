@@ -106,6 +106,67 @@ func TestBaseDomainAndRecorder(t *testing.T) {
 	}
 }
 
+func TestDomainRecorderConnectionsCapture(t *testing.T) {
+	rec := newDomainRecorder()
+	labels := map[string]string{"direct": "Напрямую", "proxy": "Прокси"}
+	sample := object{
+		"connections": []any{
+			map[string]any{
+				"id":       "c-1",
+				"metadata": map[string]any{"host": "gemini.google.com"},
+				"chains":   []any{"proxy"},
+			},
+			map[string]any{
+				"id":       "c-2",
+				"metadata": map[string]any{"sniffHost": "www.youtube.com"},
+				"chains":   []any{"direct"},
+			},
+		},
+	}
+
+	// Disabled by default: must ignore /connections snapshots.
+	rec.observeConnections(sample, labels)
+	if len(rec.snapshot(0)) != 0 {
+		t.Fatalf("expected recorder to ignore connections when disabled")
+	}
+
+	rec.setEnabled(true)
+	rec.observeConnections(sample, labels)
+	// Duplicate poll of same connection IDs must not inflate hits.
+	rec.observeConnections(sample, labels)
+
+	groups := rec.snapshot(0)
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 domain groups, got %+v", groups)
+	}
+	byBase := make(map[string]recordedDomainGroup, len(groups))
+	for _, g := range groups {
+		byBase[g.Base] = g
+	}
+	if g := byBase["google.com"]; g.TotalHits != 1 || g.LastRoute != "Прокси" {
+		t.Fatalf("unexpected google.com entry: %+v", g)
+	}
+	if g := byBase["youtube.com"]; g.TotalHits != 1 || g.LastRoute != "Напрямую" {
+		t.Fatalf("unexpected youtube.com entry: %+v", g)
+	}
+
+	// A new connection ID for the same host increments hits.
+	rec.observeConnections(object{
+		"connections": []any{
+			map[string]any{
+				"id":       "c-3",
+				"metadata": map[string]any{"host": "gemini.google.com"},
+				"chains":   []any{"proxy"},
+			},
+		},
+	}, labels)
+	for _, g := range rec.snapshot(0) {
+		if g.Base == "google.com" && g.TotalHits != 2 {
+			t.Fatalf("expected google.com hits=2 after new conn ID, got %d", g.TotalHits)
+		}
+	}
+}
+
 func TestWireGuardAndGeositeCompile(t *testing.T) {
 	// 1. Parse wg:// URL
 	wgURL := "wg://PRIVKEY123@1.2.3.4:51820?publickey=PUBKEY456&address=10.0.0.2/32&mtu=1280&reserved=1,2,3#WG-URL"

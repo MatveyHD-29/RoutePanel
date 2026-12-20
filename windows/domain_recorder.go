@@ -37,6 +37,7 @@ type domainRecorder struct {
 	startedAt time.Time
 	domains   map[string]*domainHit
 	connHosts map[string]string
+	seenConns map[string]struct{}
 }
 
 func newDomainRecorder() *domainRecorder {
@@ -44,6 +45,7 @@ func newDomainRecorder() *domainRecorder {
 		startedAt: time.Now(),
 		domains:   make(map[string]*domainHit),
 		connHosts: make(map[string]string),
+		seenConns: make(map[string]struct{}),
 	}
 }
 
@@ -71,6 +73,7 @@ func (r *domainRecorder) reset() time.Time {
 	r.startedAt = time.Now()
 	clear(r.domains)
 	clear(r.connHosts)
+	clear(r.seenConns)
 	return r.startedAt
 }
 
@@ -189,10 +192,17 @@ func (r *domainRecorder) observeConnections(connections object, routeLabels map[
 		}
 		meta, _ := conn["metadata"].(map[string]any)
 		host, _ := meta["host"].(string)
+		if host == "" {
+			host, _ = meta["sniffHost"].(string)
+		}
+		if host == "" {
+			host, _ = meta["domain"].(string)
+		}
 		host = extractDomainHost(host)
 		if host == "" {
 			continue
 		}
+		connID, _ := conn["id"].(string)
 		route := ""
 		if chains, ok := conn["chains"].([]any); ok && len(chains) > 0 {
 			parts := make([]string, 0, len(chains))
@@ -208,10 +218,38 @@ func (r *domainRecorder) observeConnections(connections object, routeLabels map[
 			route = strings.Join(parts, " → ")
 		}
 		r.mu.Lock()
+		isNewConn := true
+		if connID != "" {
+			if _, seen := r.seenConns[connID]; seen {
+				isNewConn = false
+			} else {
+				if len(r.seenConns) >= 4000 {
+					clear(r.seenConns)
+				}
+				r.seenConns[connID] = struct{}{}
+			}
+		}
 		hit, exists := r.domains[host]
 		if !exists {
+			if len(r.domains) >= 2000 {
+				type pair struct {
+					k string
+					t time.Time
+				}
+				all := make([]pair, 0, len(r.domains))
+				for k, v := range r.domains {
+					all = append(all, pair{k, v.LastSeen})
+				}
+				sort.Slice(all, func(i, j int) bool { return all[i].t.Before(all[j].t) })
+				for _, p := range all[:len(all)/4] {
+					delete(r.domains, p.k)
+				}
+			}
 			hit = &domainHit{Host: host, Base: baseDomain(host), Hits: 1, LastSeen: time.Now()}
 			r.domains[host] = hit
+		} else if isNewConn {
+			hit.Hits++
+			hit.LastSeen = time.Now()
 		}
 		if route != "" {
 			hit.LastRoute = route

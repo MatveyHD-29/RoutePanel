@@ -2412,14 +2412,14 @@ function trafficBody() {
     const allGroups = sourceList.filter(g =>
       !needle || g.base.includes(needle) || (g.hosts || []).some(h => h.host.includes(needle)));
     const groups = hideExistingRec ? allGroups.filter(g => !findDomainMatch(g.base)) : allGroups;
-    const toggleRecBtn = button(isRecording ? "⏹ Остановить запись" : "● Включить запись", async () => {
+    const toggleRecBtn = button(isRecording ? "Стоп" : "Старт", async () => {
       const next = !isRecording;
       recPaused = false;
       recFrozenList = null;
       await run({action: "toggle-domain-record", enabled: next}, next ? "Запись доменов включена" : "Запись доменов остановлена");
     }, isRecording ? undefined : "primary");
     toggleRecBtn.disabled = !current.running;
-    const pauseBtn = button(recPaused ? "▶ Продолжить" : "⏸ Пауза", () => {
+    const pauseBtn = button(recPaused ? "Продолжить" : "Пауза", () => {
       if (recPaused) {
         recPaused = false;
         recFrozenList = null;
@@ -2464,7 +2464,7 @@ function trafficBody() {
       wrapper.append(element("p", hideExistingRec && allGroups.length
         ? "Все записанные домены уже добавлены в правила."
         : (!isRecording
-            ? "Запись доменов выключена по умолчанию. Нажмите «Включить запись», когда нужно отследить домены."
+            ? "Запись доменов выключена по умолчанию. Нажмите «Старт», когда нужно отследить домены."
             : "Пока нет записанных доменов. Откройте нужный сайт (например, банк) — домены появятся здесь."), "muted"));
       return wrapper;
     }
@@ -2630,7 +2630,7 @@ function settings() {
     perf:{
       debugLog: Boolean(s.debugLog),
       disableHttpProxy: Boolean(s.disableHttpProxy),
-      dnsStrategy: s.dnsStrategy || "prefer_ipv4",
+      dnsStrategy: s.dnsStrategy || "ipv4_only",
       tunStack: s.tunStack || "mixed",
       tunMtu: Number(s.tunMtu) || 1400,
       ...patch
@@ -2638,7 +2638,7 @@ function settings() {
   }, current.running ? "Сохранено. Переподключите RoutePanel для применения." : "Настройки производительности сохранены");
   const dnsStrategy = select(
     {prefer_ipv4:"Сначала IPv4 (быстрее на Windows)",ipv4_only:"Только IPv4",prefer_ipv6:"Сначала IPv6"},
-    s.dnsStrategy || "prefer_ipv4",
+    s.dnsStrategy || "ipv4_only",
     value => savePerf({dnsStrategy:value})
   );
   const fastHttp = element("input");

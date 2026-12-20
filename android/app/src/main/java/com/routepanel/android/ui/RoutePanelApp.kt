@@ -571,12 +571,8 @@ private fun HomeScreen(
 
     val controlsBlock: @Composable (Modifier) -> Unit = { mod ->
         val glowAlpha by animateFloatAsState(
-            targetValue = when {
-                runtime.connected -> 1f
-                runtime.connecting -> 0.55f
-                else -> 0f
-            },
-            animationSpec = tween(320),
+            targetValue = if (runtime.connected) 1f else 0f,
+            animationSpec = tween(420),
             label = "power_glow"
         )
         Column(
@@ -618,27 +614,26 @@ private fun HomeScreen(
                 }
             }
 
-            // Volumetric glowing blue power button
+            // Soft glowing blue power button (glow strictly while connected)
             Box(
-                modifier = Modifier.size(118.dp),
+                modifier = Modifier.size(134.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (glowAlpha > 0.01f) {
+                if (glowAlpha > 0.005f) {
                     Canvas(Modifier.fillMaxSize()) {
                         drawCircle(
                             brush = Brush.radialGradient(
-                                listOf(
-                                    Color(0xFF3B82F6).copy(alpha = 0.44f * glowAlpha),
-                                    Color(0xFF60A5FA).copy(alpha = 0.16f * glowAlpha),
-                                    Color.Transparent
-                                )
+                                0.0f to Color(0xFF3B82F6).copy(alpha = 0.24f * glowAlpha),
+                                0.45f to Color(0xFF3B82F6).copy(alpha = 0.11f * glowAlpha),
+                                0.76f to Color(0xFF60A5FA).copy(alpha = 0.03f * glowAlpha),
+                                1.0f to Color.Transparent
                             )
                         )
                     }
                 }
                 val btnBrush = when {
                     runtime.connected -> Brush.verticalGradient(
-                        listOf(Color(0xFF63ADFF), Color(0xFF3B82F6), Color(0xFF2062DA))
+                        listOf(Color(0xFF4F94FF), Color(0xFF2563EB))
                     )
                     runtime.connecting -> Brush.verticalGradient(
                         listOf(Color(0xFF60A5FA).copy(alpha = 0.75f), Color(0xFF2563EB).copy(alpha = 0.85f))
@@ -651,7 +646,7 @@ private fun HomeScreen(
                     )
                 }
                 val btnBorder = when {
-                    runtime.connected -> Color(0x8893C5FD)
+                    runtime.connected -> Color(0x5593C5FD)
                     runtime.connecting -> Color(0x6660A5FA)
                     else -> p.glassBorder
                 }
@@ -664,15 +659,6 @@ private fun HomeScreen(
                         .clickable(onClick = onToggleConnect),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (runtime.connected || runtime.connecting) {
-                        Canvas(Modifier.size(48.dp)) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    listOf(Color.White.copy(alpha = 0.24f), Color.Transparent)
-                                )
-                            )
-                        }
-                    }
                     Icon(
                         Icons.Outlined.PowerSettingsNew,
                         contentDescription = "Питание",
@@ -1526,7 +1512,7 @@ private fun LogsScreen(
                         Text(
                             if (rawDomains.isEmpty()) {
                                 if (!runtime.connected) "Подключите VPN и включите запись, чтобы отслеживать домены."
-                                else if (!runtime.recordingDomains) "Запись доменов выключена по умолчанию. Нажмите «Включить запись», когда нужно отследить домены."
+                                else if (!runtime.recordingDomains) "Запись доменов выключена по умолчанию. Нажмите «Старт», когда нужно отследить домены."
                                 else "Запись активна — откройте нужный сайт, и домены появятся здесь."
                             }
                             else if (hideAdded) "Все записанные домены уже добавлены в группы."
@@ -1609,7 +1595,7 @@ private fun LogsScreen(
                     } else {
                         PillBtn(
                             p = p,
-                            text = if (runtime.recordingDomains) "⏹ Стоп запись" else "● Включить запись",
+                            text = if (runtime.recordingDomains) "Стоп" else "Старт",
                             primary = !runtime.recordingDomains,
                             modifier = Modifier.weight(1f)
                         ) {

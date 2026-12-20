@@ -49,6 +49,7 @@ class RoutePanelVpnService : VpnService() {
         private val _runtime = MutableStateFlow(RuntimeState())
         val runtime: StateFlow<RuntimeState> = _runtime.asStateFlow()
         private val uiVisible = AtomicBoolean(false)
+        @Volatile private var activeInstance: RoutePanelVpnService? = null
 
         fun setUiVisible(visible: Boolean) {
             uiVisible.set(visible)
@@ -78,6 +79,11 @@ class RoutePanelVpnService : VpnService() {
         }
 
         fun clearRecordedDomains(context: Context) {
+            val inst = activeInstance
+            if (inst != null) {
+                inst.clearDomainsInternal()
+                return
+            }
             _runtime.value = _runtime.value.copy(recordedDomains = emptyList())
             if (_runtime.value.connected) {
                 val intent = Intent(context, RoutePanelVpnService::class.java).setAction(ACTION_CLEAR_DOMAINS)
@@ -88,6 +94,11 @@ class RoutePanelVpnService : VpnService() {
         fun setDomainRecording(context: Context, enabled: Boolean) {
             if (!_runtime.value.connected) return
             _runtime.value = _runtime.value.copy(recordingDomains = enabled)
+            val inst = activeInstance
+            if (inst != null) {
+                inst.applyDomainRecording(enabled)
+                return
+            }
             val intent = Intent(context, RoutePanelVpnService::class.java)
                 .setAction(ACTION_TOGGLE_DOMAIN_RECORD)
                 .putExtra(EXTRA_RECORDING, enabled)
@@ -100,6 +111,7 @@ class RoutePanelVpnService : VpnService() {
     private var coreProcess: Process? = null
     private var pollJob: Job? = null
     private var trafficJob: Job? = null
+    private var recordJob: Job? = null
     private var startJob: Job? = null
     private var netReconnectJob: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -120,8 +132,15 @@ class RoutePanelVpnService : VpnService() {
     @Volatile private var recordingDomains = false
     private val logLines = ArrayDeque<String>(400)
     private val domainHits = linkedMapOf<String, Pair<String, Int>>()
+    private val seenConnIds = linkedSetOf<String>()
+    @Volatile private var routeLabels: Map<String, String> = emptyMap()
     private val logHostRegex = Regex("""inbound(?: packet)? connection to ([a-zA-Z0-9.-]+):\d+""")
     private val logMatchRegex = Regex("""=> route\(([^,)]+)""")
+
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -146,13 +165,11 @@ class RoutePanelVpnService : VpnService() {
                 scope.launch { callClashPut("/proxies/proxy", JSONObject().put("name", tag).toString()) }
             }
             ACTION_CLEAR_DOMAINS -> {
-                synchronized(domainHits) { domainHits.clear() }
-                _runtime.value = _runtime.value.copy(recordedDomains = emptyList())
+                clearDomainsInternal()
             }
             ACTION_TOGGLE_DOMAIN_RECORD -> {
                 val enabled = intent.getBooleanExtra(EXTRA_RECORDING, false)
-                recordingDomains = enabled
-                _runtime.value = _runtime.value.copy(recordingDomains = enabled)
+                applyDomainRecording(enabled)
                 return START_STICKY
             }
             ACTION_RESTORE_NOTIFICATION -> {
@@ -176,6 +193,7 @@ class RoutePanelVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         startJob?.cancel()
         startJob = null
         scope.launch { stopVpnInternal() }
@@ -209,6 +227,13 @@ class RoutePanelVpnService : VpnService() {
             withTimeout(20_000L) {
                 val repo = AppRepository(applicationContext)
                 val state = repo.state.value
+                routeLabels = buildMap {
+                    put("direct", "DIRECT")
+                    put("proxy", "PROXY")
+                    for (p in state.profiles) {
+                        put("node-${p.id}", p.name)
+                    }
+                }
                 val proxyPort = freePort()
                 apiPort = freePort()
                 apiSecret = UUID.randomUUID().toString().replace("-", "")
@@ -328,6 +353,9 @@ class RoutePanelVpnService : VpnService() {
                 notifyExternalUi()
                 startTrafficStream(started)
                 startTelemetryPoll(started)
+                if (recordingDomains) {
+                    applyDomainRecording(true)
+                }
             }
         } catch (e: TimeoutCancellationException) {
             stopVpnInternal()
@@ -561,28 +589,10 @@ class RoutePanelVpnService : VpnService() {
                         val obj = JSONObject(raw)
                         down = maxOf(down, obj.optLong("downloadTotal", down))
                         up = maxOf(up, obj.optLong("uploadTotal", up))
-                        if (recordingDomains) {
-                            val conns = obj.optJSONArray("connections")
-                            if (conns != null) {
-                                for (i in 0 until conns.length()) {
-                                    val c = conns.getJSONObject(i)
-                                    val meta = c.optJSONObject("metadata") ?: continue
-                                    val host = meta.optString("host").trim().lowercase()
-                                    if (host.isEmpty() || host.all { it.isDigit() || it == '.' }) continue
-                                    val chains = c.optJSONArray("chains")
-                                    val route = if (chains != null && chains.length() > 0) chains.optString(0) else "—"
-                                    synchronized(domainHits) {
-                                        val prev = domainHits[host]
-                                        domainHits[host] = route to ((prev?.second ?: 0) + 1)
-                                        if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 val logsCopy = synchronized(logLines) { logLines.toList() }
-                val grouped = if (recordingDomains || synchronized(domainHits) { domainHits.isNotEmpty() }) buildRecordedGroups() else emptyList()
+                val grouped = if (synchronized(domainHits) { domainHits.isNotEmpty() }) buildRecordedGroups() else emptyList()
                 _runtime.value = RuntimeState(
                     connected = true,
                     connecting = false,
@@ -597,6 +607,86 @@ class RoutePanelVpnService : VpnService() {
                 )
             }
         }
+    }
+
+    private fun clearDomainsInternal() {
+        synchronized(domainHits) {
+            domainHits.clear()
+            seenConnIds.clear()
+        }
+        _runtime.value = _runtime.value.copy(recordedDomains = emptyList())
+    }
+
+    private fun applyDomainRecording(enabled: Boolean) {
+        recordingDomains = enabled
+        recordJob?.cancel()
+        recordJob = null
+        _runtime.value = _runtime.value.copy(recordingDomains = enabled)
+        if (!enabled) return
+        recordJob = scope.launch {
+            while (isActive && recordingDomains && coreProcess?.isAlive == true) {
+                val raw = callClashGet("/connections")
+                if (raw != null && observeConnectionsJson(raw)) {
+                    val grouped = buildRecordedGroups()
+                    _runtime.value = _runtime.value.copy(
+                        recordedDomains = grouped,
+                        recordingDomains = true
+                    )
+                }
+                delay(600L)
+            }
+        }
+    }
+
+    private fun observeConnectionsJson(raw: String): Boolean {
+        var changed = false
+        runCatching {
+            val conns = JSONObject(raw).optJSONArray("connections") ?: return false
+            val labels = routeLabels
+            for (i in 0 until conns.length()) {
+                val c = conns.optJSONObject(i) ?: continue
+                val meta = c.optJSONObject("metadata") ?: continue
+                val host = meta.optString("host")
+                    .ifBlank { meta.optString("sniffHost") }
+                    .trim()
+                    .lowercase()
+                    .trimEnd('.')
+                if (host.isEmpty() || !host.contains('.') || host.contains(':') || host.all { it.isDigit() || it == '.' }) {
+                    continue
+                }
+                val chains = c.optJSONArray("chains")
+                val rawTag = if (chains != null && chains.length() > 0) chains.optString(0) else ""
+                val route = labels[rawTag] ?: rawTag.ifBlank { "—" }
+                val connId = c.optString("id")
+                synchronized(domainHits) {
+                    val isNewConn = if (connId.isNotEmpty()) {
+                        if (seenConnIds.size >= 4000) {
+                            val iter = seenConnIds.iterator()
+                            repeat(2000) {
+                                if (iter.hasNext()) {
+                                    iter.next()
+                                    iter.remove()
+                                }
+                            }
+                        }
+                        seenConnIds.add(connId)
+                    } else true
+                    val prev = domainHits[host]
+                    if (prev == null) {
+                        domainHits[host] = route to 1
+                        if (domainHits.size > 400) domainHits.remove(domainHits.keys.first())
+                        changed = true
+                    } else if (isNewConn) {
+                        domainHits[host] = (if (route != "—") route else prev.first) to (prev.second + 1)
+                        changed = true
+                    } else if (route != "—" && prev.first != route) {
+                        domainHits[host] = route to prev.second
+                        changed = true
+                    }
+                }
+            }
+        }
+        return changed
     }
 
     private fun buildRecordedGroups(): List<RecordedDomainGroup> {
@@ -624,6 +714,10 @@ class RoutePanelVpnService : VpnService() {
     private fun stopVpnInternal() {
         synchronized(stopLock) {
             unregisterNetworkWatcher()
+            recordJob?.cancel()
+            recordJob = null
+            recordingDomains = false
+            synchronized(domainHits) { seenConnIds.clear() }
             trafficJob?.cancel()
             trafficJob = null
             pollJob?.cancel()

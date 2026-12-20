@@ -178,37 +178,106 @@ func compileDNS(general map[string]string, hostLines []configLine, result *compi
 	return dns, primary, len(hosts) > 0 || len(upstreams) > 1 || primary != "local" || general["dns-server"] != ""
 }
 
-// Keep the hostname in TUN connections for rules that delegate resolution to the proxy.
-// Normal DNS lookups and all other routes keep their real address responses.
-func useRemoteTUNNames(dns object, routes []object, ipv6 bool) {
-	var domains []object
-	for _, route := range routes {
-		if route["action"] != "route" || route["outbound"] == "direct" {
-			continue
+// Build ordered, leak-free split DNS rules matching route.rules priority.
+// When useFakeIP is true (TUN mode with remoteNames), proxied domains return
+// FakeIP for A (and AAAA only when allowIPv6 is true) on tun-in, while
+// non-A/AAAA (e.g. HTTPS type 65) and non-TUN queries go through dns-remote.
+func buildSplitDNSRules(dns object, hostNames []string, skipRules []object, routes []object, directDNS, effectiveFinal string, useFakeIP, allowIPv6 bool) {
+	var rules []object
+	if len(hostNames) > 0 {
+		rules = append(rules, object{"domain": hostNames, "action": "route", "server": "config-hosts"})
+	}
+	appendSimple := func(field string, values []string, server string) {
+		if len(values) == 0 {
+			return
 		}
+		if n := len(rules); n > 0 {
+			prev := rules[n-1]
+			if prev["type"] == nil && prev["action"] == "route" && prev["server"] == server && prev["inbound"] == nil {
+				if existing, ok := prev[field].([]string); ok && len(prev) == 3 {
+					prev[field] = append(existing, values...)
+					return
+				}
+			}
+		}
+		rules = append(rules, object{field: append([]string(nil), values...), "action": "route", "server": server})
+	}
+
+	for _, sr := range skipRules {
 		for _, field := range []string{"domain", "domain_suffix", "domain_keyword", "domain_regex"} {
-			if values, ok := route[field]; ok {
-				domains = append(domains, object{field: values})
+			if values, ok := sr[field].([]string); ok {
+				appendSimple(field, values, directDNS)
 			}
 		}
 	}
-	if len(domains) == 0 {
-		return
+
+	fakeTypes := []string{"A"}
+	if allowIPv6 {
+		fakeTypes = append(fakeTypes, "AAAA")
 	}
-	addressDNS := object{"type": "fakeip", "tag": "tun-proxy-domains", "inet4_range": "198.18.0.0/15"}
-	types := []string{"A"}
-	if ipv6 {
-		addressDNS["inet6_range"] = "2001:2::/48"
-		types = append(types, "AAAA")
+	if useFakeIP {
+		addressDNS := object{"type": "fakeip", "tag": "tun-proxy-domains", "inet4_range": "198.18.0.0/15"}
+		if allowIPv6 {
+			addressDNS["inet6_range"] = "2001:2::/48"
+		}
+		servers, _ := dns["servers"].([]object)
+		hasFakeIP := false
+		for _, srv := range servers {
+			if srv["tag"] == "tun-proxy-domains" {
+				hasFakeIP = true
+				break
+			}
+		}
+		if !hasFakeIP {
+			dns["servers"] = append(servers, addressDNS)
+		}
 	}
-	dns["servers"] = append(dns["servers"].([]object), addressDNS)
-	preserveName := object{
-		"type": "logical", "mode": "and", "action": "route", "server": "tun-proxy-domains", "rewrite_ttl": 1,
-		"rules": []object{
-			{"inbound": []string{"tun-in"}, "query_type": types},
-			{"type": "logical", "mode": "or", "rules": domains},
-		},
+
+	for _, route := range routes {
+		if route["action"] != "route" {
+			continue
+		}
+		outbound, _ := route["outbound"].(string)
+		if outbound == "" {
+			continue
+		}
+		for _, field := range []string{"domain", "domain_suffix", "domain_keyword", "domain_regex"} {
+			values, ok := route[field].([]string)
+			if !ok || len(values) == 0 {
+				continue
+			}
+			if outbound == "direct" {
+				appendSimple(field, values, directDNS)
+			} else {
+				if useFakeIP {
+					rules = append(rules, object{
+						"type": "logical", "mode": "and", "action": "route", "server": "tun-proxy-domains", "rewrite_ttl": 1,
+						"rules": []object{
+							{"inbound": []string{"tun-in"}, "query_type": fakeTypes},
+							{field: append([]string(nil), values...)},
+						},
+					})
+				}
+				appendSimple(field, values, "dns-remote")
+			}
+		}
 	}
-	previous, _ := dns["rules"].([]object)
-	dns["rules"] = append([]object{preserveName}, previous...)
+
+	if effectiveFinal != "direct" {
+		if useFakeIP {
+			rules = append(rules, object{
+				"inbound": []string{"tun-in"}, "query_type": fakeTypes,
+				"action": "route", "server": "tun-proxy-domains", "rewrite_ttl": 1,
+			})
+		}
+		dns["final"] = "dns-remote"
+	} else {
+		dns["final"] = directDNS
+	}
+
+	if len(rules) > 0 {
+		dns["rules"] = rules
+	} else {
+		delete(dns, "rules")
+	}
 }

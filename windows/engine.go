@@ -40,9 +40,11 @@ type engine struct {
 	routeLabels map[string]string
 	groups      []proxyGroupView
 	agents      []agentRule
-	frontend    *proxyFrontend
-	recorder    *domainRecorder
-	apiClient   *http.Client
+	frontend     *proxyFrontend
+	recorder     *domainRecorder
+	recordMu     sync.Mutex
+	recordCancel context.CancelFunc
+	apiClient    *http.Client
 	capture     string
 	err         error
 	downBps     atomic.Int64
@@ -207,8 +209,9 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 	}
 	if exp, ok := compiled.Config["experimental"].(object); ok {
 		exp["cache_file"] = object{
-			"enabled": true,
-			"path":    cacheFile,
+			"enabled":      true,
+			"path":         cacheFile,
+			"store_fakeip": true,
 		}
 	}
 	configFile := filepath.Join(e.dir, "config.json")
@@ -425,7 +428,55 @@ func (e *engine) request(ctx context.Context, method, path string, body io.Reade
 	return json.NewDecoder(io.LimitReader(resp.Body, maxInput)).Decode(result)
 }
 
+func (e *engine) setDomainRecording(on bool) {
+	if e.recorder != nil {
+		e.recorder.setEnabled(on)
+	}
+	e.recordMu.Lock()
+	if e.recordCancel != nil {
+		e.recordCancel()
+		e.recordCancel = nil
+	}
+	if !on {
+		e.recordMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.recordCancel = cancel
+	e.recordMu.Unlock()
+
+	go func() {
+		poll := func() {
+			pollCtx, pollCancel := context.WithTimeout(ctx, 2*time.Second)
+			defer pollCancel()
+			var conns object
+			if e.call(pollCtx, "/connections", &conns) == nil && e.recorder != nil {
+				e.recorder.observeConnections(conns, e.routeLabels)
+			}
+		}
+		poll()
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-e.done:
+				return
+			case <-ticker.C:
+				poll()
+			}
+		}
+	}()
+}
+
 func (e *engine) stop() {
+	e.recordMu.Lock()
+	if e.recordCancel != nil {
+		e.recordCancel()
+		e.recordCancel = nil
+	}
+	e.recordMu.Unlock()
 	if e.frontend != nil {
 		_ = e.frontend.Listener.Close()
 		_ = e.frontend.server.Close()

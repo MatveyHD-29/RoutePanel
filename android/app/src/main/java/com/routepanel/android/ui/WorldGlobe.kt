@@ -3,6 +3,8 @@ package com.routepanel.android.ui
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.*
@@ -12,7 +14,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -108,6 +109,11 @@ fun RealWorldGlobe(
     var wasConnected by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     val isConnectedLatest by rememberUpdatedState(connected)
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (connected) 1f else 0f,
+        animationSpec = tween(450),
+        label = "globe_glow"
+    )
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
 
@@ -210,20 +216,23 @@ fun RealWorldGlobe(
         val cosRLat = cos(rotLatRad)
         val activeCode = countryCode.uppercase()
 
-        // Atmospheric blue halo (stronger along lower horizon)
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(
-                    if (dark) Color(0x2E3B82F6) else Color(0x283B82F6),
-                    if (dark) Color(0x1238BDF8) else Color(0x0E38BDF8),
-                    Color.Transparent
+        // Soft atmospheric blue halo strictly while connected
+        if (glowAlpha > 0.005f) {
+            val haloCenter = Offset(cx, cy + radius * 0.24f)
+            val haloRadius = radius * 1.48f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.22f else 0.16f) * glowAlpha),
+                    0.45f to Color(0xFF38BDF8).copy(alpha = (if (dark) 0.09f else 0.06f) * glowAlpha),
+                    0.78f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.025f else 0.015f) * glowAlpha),
+                    1.0f to Color.Transparent,
+                    center = haloCenter,
+                    radius = haloRadius
                 ),
-                center = Offset(cx, cy + radius * 0.22f),
-                radius = radius * 1.24f
-            ),
-            radius = radius * 1.24f,
-            center = Offset(cx, cy + radius * 0.14f)
-        )
+                radius = haloRadius,
+                center = haloCenter
+            )
+        }
 
         // Deep ocean sphere
         drawCircle(
@@ -310,43 +319,28 @@ fun RealWorldGlobe(
             }
         }
 
-        // Subtle sphere outline + luminous blue atmospheric glow along the bottom horizon arc
+        // Subtle neutral sphere outline + soft lower horizon glow strictly while connected
         drawCircle(
-            color = if (dark) Color(0x1E93C5FD) else Color(0x220F172A),
+            color = if (dark) Color(0x18FFFFFF) else Color(0x1E0F172A),
             radius = radius,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.1f)
+            style = Stroke(width = 1.0f)
         )
-        val arcTopLeft = Offset(cx - radius, cy - radius)
-        val arcSize = Size(radius * 2f, radius * 2f)
-        val horizonAlpha = if (dark) 1.0f else 0.65f
-        drawArc(
-            color = Color(0xFF3B82F6).copy(alpha = 0.14f * horizonAlpha),
-            startAngle = 22f,
-            sweepAngle = 136f,
-            useCenter = false,
-            topLeft = arcTopLeft,
-            size = arcSize,
-            style = Stroke(width = 16f, cap = StrokeCap.Round)
-        )
-        drawArc(
-            color = Color(0xFF60A5FA).copy(alpha = 0.28f * horizonAlpha),
-            startAngle = 30f,
-            sweepAngle = 120f,
-            useCenter = false,
-            topLeft = arcTopLeft,
-            size = arcSize,
-            style = Stroke(width = 6.5f, cap = StrokeCap.Round)
-        )
-        drawArc(
-            color = Color(0xFF93C5FD).copy(alpha = 0.68f * horizonAlpha),
-            startAngle = 38f,
-            sweepAngle = 104f,
-            useCenter = false,
-            topLeft = arcTopLeft,
-            size = arcSize,
-            style = Stroke(width = 2.0f, cap = StrokeCap.Round)
-        )
+        if (glowAlpha > 0.005f) {
+            val horizonCenter = Offset(cx, cy + radius * 0.85f)
+            val horizonRadius = radius * 0.95f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to Color(0xFF3B82F6).copy(alpha = (if (dark) 0.16f else 0.11f) * glowAlpha),
+                    0.5f to Color(0xFF60A5FA).copy(alpha = (if (dark) 0.05f else 0.035f) * glowAlpha),
+                    1.0f to Color.Transparent,
+                    center = horizonCenter,
+                    radius = horizonRadius
+                ),
+                radius = horizonRadius,
+                center = horizonCenter
+            )
+        }
 
         // Disconnected overview: show all server location dots + best ping pills
         if (connectMix < 0.5 && idleNodes.isNotEmpty()) {

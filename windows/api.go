@@ -414,13 +414,14 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if app.core == nil || !app.core.running() || app.core.recorder == nil {
 			return nil, fmt.Errorf("сначала подключите RoutePanel")
 		}
-		app.core.recorder.setEnabled(true)
-		return object{"recordStartedAt": app.core.recorder.reset(), "recording": true}, nil
+		started := app.core.recorder.reset()
+		app.core.setDomainRecording(true)
+		return object{"recordStartedAt": started, "recording": true}, nil
 	case "toggle-domain-record":
 		if app.core == nil || !app.core.running() || app.core.recorder == nil {
 			return nil, fmt.Errorf("сначала подключите RoutePanel")
 		}
-		app.core.recorder.setEnabled(input.Enabled)
+		app.core.setDomainRecording(input.Enabled)
 		return object{"recording": input.Enabled}, nil
 	case "save-rule-group":
 		if input.RuleGroup == nil {
@@ -924,6 +925,9 @@ func (app *application) reloadIfRunning(ctx context.Context) error {
 	}
 	if oldRecorder != nil {
 		e.recorder = oldRecorder
+		if oldRecorder.isEnabled() {
+			e.setDomainRecording(true)
+		}
 	}
 	app.core, app.proxyPort = e, e.port
 	app.setConnStatus("connected", "")
