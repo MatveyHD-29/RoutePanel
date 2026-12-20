@@ -12,8 +12,8 @@ android {
         applicationId = "com.routepanel.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 33
-        versionName = "2.3.11"
+        versionCode = 34
+        versionName = "2.3.12"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -58,6 +58,10 @@ android {
         buildConfig = true
     }
 
+    lint {
+        disable += "NullSafeMutableLiveData"
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -70,12 +74,13 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
-    implementation(platform("androidx.compose:compose-bom:2024.11.00"))
+    implementation(platform("androidx.compose:compose-bom:2025.09.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("io.github.kyant0:backdrop:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

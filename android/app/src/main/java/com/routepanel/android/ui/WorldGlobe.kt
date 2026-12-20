@@ -183,29 +183,35 @@ fun RealWorldGlobe(
         }
     }
 
-    var swayPhase by remember { mutableDoubleStateOf(0.0) }
     LaunchedEffect(connected, targetLat, targetLon, dragging, isResumed) {
         if (!isResumed) return@LaunchedEffect
         while (true) {
-            delay(33) // ~30 FPS while app is in foreground; pauses only on ON_PAUSE/ON_STOP
+            delay(33) // ~30 FPS while animating; pauses on ON_PAUSE/ON_STOP and locks still when Connected
             if (wasConnected && !connected) {
                 idleLon = camLon
                 idleLat = camLat
             }
             wasConnected = connected
             if (!connected && !dragging) {
-                idleLon = (idleLon + 0.22) % 360.0
+                idleLon = (idleLon + 0.16) % 360.0
             }
-            swayPhase = (swayPhase + 0.015) % (Math.PI * 2.0)
-            val swayLon = if (connected) sin(swayPhase) * 3.2 else 0.0
-            val swayLat = if (connected) cos(swayPhase * 0.7) * 1.1 else 0.0
-            val destLon = if (connected) targetLon + swayLon else idleLon
-            val destLat = if (connected) (targetLat + swayLat).coerceIn(-65.0, 75.0) else idleLat
+            val destLon = if (connected) targetLon else idleLon
+            val destLat = if (connected) targetLat else idleLat
             val destMix = if (connected) 1.0 else 0.0
 
             camLon = lerpAngle(camLon, destLon, 0.14)
             camLat += (destLat - camLat) * 0.14
             connectMix += (destMix - connectMix) * 0.14
+
+            if (connected && !dragging) {
+                val dLon = abs(lerpAngle(camLon, destLon, 1.0) - camLon)
+                if (dLon < 0.05 && abs(destLat - camLat) < 0.05 && abs(destMix - connectMix) < 0.005) {
+                    camLon = destLon
+                    camLat = destLat
+                    connectMix = destMix
+                    break // Strictly stop auto-rotation once locked onto connected country
+                }
+            }
         }
     }
 

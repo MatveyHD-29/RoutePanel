@@ -1,6 +1,7 @@
 package com.routepanel.android.ui
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -14,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -24,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,11 +35,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -101,10 +111,10 @@ fun rpPalette(dark: Boolean): RpPalette = if (dark) {
         controlBg = Color(0xFFFFFFFF),
         controlFg = Color(0xFF0F1115),
         accent = RpDarkAccent,
-        glassBg = Color(0xBF181D27),
-        glassDockBg = Color(0xD9151A24),
-        glassBorder = Color(0x26FFFFFF),
-        glassSegmentActive = Color(0xA65A6475)
+        glassBg = Color(0x8A121722),
+        glassDockBg = Color(0xA6101520),
+        glassBorder = Color(0x33FFFFFF),
+        glassSegmentActive = Color(0x945A687E)
     )
 } else {
     RpPalette(
@@ -135,6 +145,8 @@ fun countryCodeToFlagEmoji(code: String): String {
     return String(Character.toChars(first)) + String(Character.toChars(second))
 }
 
+val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
 @Composable
 fun RpGlassPill(
     p: RpPalette,
@@ -146,6 +158,12 @@ fun RpGlassPill(
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val backdrop = LocalGlassBackdrop.current
+    val inPreview = LocalInspectionMode.current
+    val useRealLiquidGlass = backdrop != null && !inPreview &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        shape is CornerBasedShape
+
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
@@ -160,76 +178,120 @@ fun RpGlassPill(
         label = "glass_press_glow"
     )
 
-    // Liquid Glass directional specular rim (bright top catch-light, soft side falloff, subtle bottom reflection)
-    val rimBrush = remember(p.isDark, borderColor) {
-        if (p.isDark) {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.42f),
-                0.28f to Color.White.copy(alpha = 0.14f),
-                0.55f to borderColor.copy(alpha = 0.12f),
-                0.85f to Color(0xFF93C5FD).copy(alpha = 0.14f),
-                1.0f to Color.White.copy(alpha = 0.24f)
-            )
-        } else {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.92f),
-                0.35f to borderColor.copy(alpha = 0.25f),
-                1.0f to Color(0xFF0F172A).copy(alpha = 0.14f)
-            )
-        }
-    }
-    val innerSheen = remember(p.isDark) {
-        if (p.isDark) {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.11f),
-                0.32f to Color.White.copy(alpha = 0.025f),
-                0.78f to Color.Transparent,
-                1.0f to Color(0xFF93C5FD).copy(alpha = 0.045f)
-            )
-        } else {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = 0.55f),
-                0.4f to Color.Transparent,
-                1.0f to Color(0xFF0F172A).copy(alpha = 0.03f)
-            )
-        }
-    }
+    val clickMod = if (onClick != null) {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+        )
+    } else Modifier
 
-    val glassMod = modifier
-        .graphicsLayer {
-            scaleX = pressScale
-            scaleY = pressScale
-        }
-        .clip(shape)
-        .background(color, shape)
-        .background(innerSheen, shape)
-        .drawWithContent {
-            drawContent()
-            if (pressGlow > 0.01f) {
+    val glassMod = if (useRealLiquidGlass && backdrop != null) {
+        // Real Kyant0/AndroidLiquidGlass live backdrop refraction + blur + chromatic dispersion (Android 12/13+)
+        val surfaceTint = if (p.isDark) color.copy(alpha = 0.42f) else color.copy(alpha = 0.52f)
+        modifier
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    blur(2.dp.toPx())
+                    lens(
+                        refractionHeight = 12.dp.toPx(),
+                        refractionAmount = 24.dp.toPx(),
+                        depthEffect = true,
+                        chromaticAberration = true
+                    )
+                },
+                layerBlock = {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                },
+                onDrawSurface = {
+                    drawRect(surfaceTint)
+                    if (pressGlow > 0.01f) {
+                        drawRect(Color.White.copy(alpha = 0.14f * pressGlow))
+                    }
+                }
+            )
+            .then(clickMod)
+    } else {
+        // Graceful fallback for Android < 12 & static Compose Preview (diamond droplet 340deg specular + rainbow)
+        modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(shape)
+            .background(color, shape)
+            .drawWithContent {
+                val w = size.width
+                val h = size.height
+                val lightStart = Offset(w * 0.28f, 0f)
+                val lightEnd = Offset(w * 0.72f, h)
+
                 drawRect(
-                    brush = Brush.radialGradient(
-                        0.0f to Color.White.copy(alpha = 0.16f * pressGlow),
-                        0.7f to Color.White.copy(alpha = 0.04f * pressGlow),
-                        1.0f to Color.Transparent,
-                        center = center,
-                        radius = size.maxDimension * 0.65f
+                    brush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = if (p.isDark) 0.18f else 0.65f),
+                        0.18f to Color.White.copy(alpha = if (p.isDark) 0.04f else 0.20f),
+                        0.50f to Color.Transparent,
+                        0.84f to Color(0xFF93C5FD).copy(alpha = if (p.isDark) 0.05f else 0.08f),
+                        1.0f to Color.White.copy(alpha = if (p.isDark) 0.11f else 0.35f),
+                        start = lightStart,
+                        end = lightEnd
                     )
                 )
-            }
-        }
-        .border(borderWidth, rimBrush, shape)
-        .then(
-            if (onClick != null) {
-                Modifier.clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onClick()
-                    }
+
+                val rainbowInset = 1.8.dp.toPx()
+                val rainbowBrush = Brush.linearGradient(
+                    0.0f to Color(0xFF60E2FF).copy(alpha = if (p.isDark) 0.26f else 0.22f),
+                    0.22f to Color(0xFF5478FF).copy(alpha = if (p.isDark) 0.20f else 0.18f),
+                    0.48f to Color.Transparent,
+                    0.76f to Color(0xFFFFD048).copy(alpha = if (p.isDark) 0.18f else 0.16f),
+                    1.0f to Color(0xFFFF5446).copy(alpha = if (p.isDark) 0.22f else 0.18f),
+                    start = Offset(w * 0.12f, 0f),
+                    end = Offset(w * 0.88f, h)
                 )
-            } else Modifier
-        )
+                drawOutline(
+                    outline = shape.createOutline(size, layoutDirection, this),
+                    brush = rainbowBrush,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = rainbowInset * 1.4f)
+                )
+
+                drawContent()
+
+                if (pressGlow > 0.01f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            0.0f to Color.White.copy(alpha = 0.18f * pressGlow),
+                            0.7f to Color.White.copy(alpha = 0.05f * pressGlow),
+                            1.0f to Color.Transparent,
+                            center = center,
+                            radius = size.maxDimension * 0.65f
+                        )
+                    )
+                }
+
+                val specularRim = Brush.linearGradient(
+                    0.0f to Color.White.copy(alpha = if (p.isDark) 0.70f else 0.96f),
+                    0.24f to Color(0xFFD7F0FF).copy(alpha = if (p.isDark) 0.26f else 0.55f),
+                    0.50f to borderColor.copy(alpha = if (p.isDark) 0.10f else 0.18f),
+                    0.78f to Color(0xFF93C5FD).copy(alpha = if (p.isDark) 0.22f else 0.28f),
+                    1.0f to Color.White.copy(alpha = if (p.isDark) 0.42f else 0.72f),
+                    start = lightStart,
+                    end = lightEnd
+                )
+                drawOutline(
+                    outline = shape.createOutline(size, layoutDirection, this),
+                    brush = specularRim,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = (borderWidth * 1.15f).toPx())
+                )
+            }
+            .then(clickMod)
+    }
 
     Box(modifier = glassMod) {
         content()

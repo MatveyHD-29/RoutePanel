@@ -1,10 +1,12 @@
 package com.routepanel.android.ui
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -63,6 +65,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
 import com.routepanel.android.data.*
 import com.routepanel.android.vpn.RoutePanelVpnService
 import kotlinx.coroutines.delay
@@ -228,30 +236,42 @@ fun RoutePanelApp(
             Triple("Домены", Icons.Outlined.WebAsset, 3),
             Triple("Настройки", Icons.Outlined.Settings, 4)
         )
+        val pageBgColor = p.page
+        val bgBackdrop = rememberLayerBackdrop {
+            drawRect(pageBgColor)
+            drawContent()
+        }
+        val contentBackdrop = rememberLayerBackdrop {
+            drawRect(pageBgColor)
+            drawContent()
+        }
 
-        // LAYER 1 (Background): Shared animated globe layer strictly behind tab content & floating bars
-        SharedGlobeBackdrop(
-            p = p,
-            state = state,
-            runtime = runtime,
-            geoMap = geoMap,
-            pings = pings,
-            isHomeTab = isHomeTab,
-            isWide = isWide,
-            horizonFromBottom = if (isWide) null else 179.dp + bottomBarHeight,
-            exactHorizonYInRootPx = if (!isWide && powerBtnCenterYInRoot > 0f) (powerBtnCenterYInRoot - rootTopY) else null,
-            topSafeInsetDp = topBarHeight + 14.dp,
-            controller = globeController,
-            repository = repository,
-            modifier = Modifier.fillMaxSize()
-        )
+        // Captures Layer 1 (Globe) + Layer 2 (Scrolling Tab Content) as live backdrop for Layer 3 floating bars
+        Box(Modifier.fillMaxSize().layerBackdrop(contentBackdrop)) {
+            // LAYER 1 (Background): Shared animated globe layer captured into bgBackdrop for Layer 2 controls
+            SharedGlobeBackdrop(
+                p = p,
+                state = state,
+                runtime = runtime,
+                geoMap = geoMap,
+                pings = pings,
+                isHomeTab = isHomeTab,
+                isWide = isWide,
+                horizonFromBottom = if (isWide) null else 179.dp + bottomBarHeight,
+                exactHorizonYInRootPx = if (!isWide && powerBtnCenterYInRoot > 0f) (powerBtnCenterYInRoot - rootTopY) else null,
+                topSafeInsetDp = topBarHeight + 14.dp,
+                controller = globeController,
+                repository = repository,
+                modifier = Modifier.fillMaxSize().layerBackdrop(bgBackdrop)
+            )
 
-        // LAYER 2 (Tab Content): Edge-to-edge scrollable screens with explicit safe insets for fixed bars
-        CompositionLocalProvider(
-            LocalTopBarPadding provides topBarHeight,
-            LocalBottomBarPadding provides if (isWide) 0.dp else bottomBarHeight
-        ) {
-            Row(Modifier.fillMaxSize()) {
+            // LAYER 2 (Tab Content): Edge-to-edge scrollable screens with real live bgBackdrop
+            CompositionLocalProvider(
+                LocalTopBarPadding provides topBarHeight,
+                LocalBottomBarPadding provides if (isWide) 0.dp else bottomBarHeight,
+                LocalGlassBackdrop provides bgBackdrop
+            ) {
+                Row(Modifier.fillMaxSize()) {
                 if (isWide) {
                     Box(
                         modifier = Modifier
@@ -389,11 +409,13 @@ fun RoutePanelApp(
                     )
                         }
                     }
+                    }
                 }
             }
         }
 
-        // LAYER 3 (Overlays): Floating top RoutePanel capsule & floating bottom navigation dock
+        // LAYER 3 (Overlays): Floating top RoutePanel capsule & LiquidBottomTabs-style BottomBar refracting live contentBackdrop
+        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop) {
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -428,6 +450,7 @@ fun RoutePanelApp(
         }
 
         if (!isWide) {
+            val dockHaptic = LocalHapticFeedback.current
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -446,48 +469,78 @@ fun RoutePanelApp(
                     color = p.glassDockBg,
                     borderColor = p.glassBorder
                 ) {
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
-                        navItems.forEach { (label, icon, idx) ->
-                            val active = tab == idx
-                            val activeColor = Color(0xFF4F94FF)
-                            val tint = if (active) activeColor else p.muted
-                            Column(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { tab = idx }
+                        val tabWidth = maxWidth / navItems.size
+                        val indicatorX by animateDpAsState(
+                            targetValue = tabWidth * tab,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                            label = "dock_tab_indicator"
+                        )
+                        // LiquidBottomTabs sliding liquid glass highlight behind active tab
+                        Box(
+                            modifier = Modifier
+                                .offset(x = indicatorX)
+                                .width(tabWidth)
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(
+                                    if (p.isDark) Color(0xFF4F94FF).copy(alpha = 0.16f)
+                                    else Color(0xFF2563EB).copy(alpha = 0.12f)
+                                )
+                                .border(
+                                    0.8.dp,
+                                    Brush.verticalGradient(
+                                        0.0f to Color.White.copy(alpha = if (p.isDark) 0.35f else 0.75f),
+                                        1.0f to Color(0xFF60A5FA).copy(alpha = 0.20f)
+                                    ),
+                                    RoundedCornerShape(24.dp)
+                                )
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            navItems.forEach { (label, icon, idx) ->
+                                val active = tab == idx
+                                val activeColor = Color(0xFF4F94FF)
+                                val tint = if (active) activeColor else p.muted
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(24.dp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = {
+                                                if (tab != idx) {
+                                                    dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    tab = idx
+                                                }
+                                            }
+                                        ),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                                ) {
+                                    Icon(icon, label, Modifier.size(21.dp), tint = tint)
+                                    Text(
+                                        label,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = tint,
+                                        maxLines = 1
                                     )
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(icon, label, Modifier.size(21.dp), tint = tint)
-                                Text(
-                                    label,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = tint,
-                                    maxLines = 1
-                                )
-                                Box(
-                                    Modifier
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(if (active) activeColor else Color.Transparent)
-                                )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
         }
         // Top-center floating pill toast (matches Windows v2.0+)
         SnackbarHost(
@@ -632,10 +685,10 @@ private fun SharedGlobeBackdrop(
                     }
                 }
                 .graphicsLayer {
-                    val homeScale = 0.74f + 0.26f * zoomProgress
+                    val homeScale = 0.50f + 0.50f * zoomProgress
                     val bgScale = 1.02f
                     val finalScale = homeScale + (bgScale - homeScale) * bgProgress
-                    transformOrigin = TransformOrigin(0.5f, 0.54f)
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
                     scaleX = finalScale
                     scaleY = finalScale
                     alpha = 1f - 0.65f * bgProgress
@@ -908,7 +961,7 @@ private fun HomeScreen(
                     onDragStart = { startOffset ->
                         val sx = homeOriginX + startOffset.x
                         val sy = homeOriginY + startOffset.y
-                        val activeScale = if (runtime.connected) 1f else 0.74f
+                        val activeScale = if (runtime.connected) 1f else 0.50f
                         val inCircle = globeController.radius > 0f &&
                             hypot(sx - globeController.centerX, sy - globeController.centerY) <= globeController.radius * activeScale
                         val aboveControls = controlsTopYInRoot <= 0f || sy < controlsTopYInRoot
@@ -998,6 +1051,9 @@ private fun PillBtn(
         label = "pill_press_bloom"
     )
     val shape = RoundedCornerShape(999.dp)
+    val backdrop = LocalGlassBackdrop.current
+    val inPreview = LocalInspectionMode.current
+    val useRealLiquidGlass = !primary && backdrop != null && !inPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val bgColor = if (primary) p.controlBg else p.glassBg
     val rimBrush = remember(primary, p.isDark) {
         if (primary) {
@@ -1014,8 +1070,29 @@ private fun PillBtn(
             )
         }
     }
-    Box(
-        modifier = modifier
+    val surfaceMod = if (useRealLiquidGlass && backdrop != null) {
+        val tintColor = if (p.isDark) p.glassBg.copy(alpha = 0.48f) else p.glassBg.copy(alpha = 0.56f)
+        modifier.drawBackdrop(
+            backdrop = backdrop,
+            shape = { shape },
+            effects = {
+                vibrancy()
+                blur(2.dp.toPx())
+                lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true, chromaticAberration = true)
+            },
+            layerBlock = {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
+            onDrawSurface = {
+                drawRect(tintColor)
+                if (pressBloom > 0.01f) {
+                    drawRect(Color.White.copy(alpha = 0.18f * pressBloom))
+                }
+            }
+        )
+    } else {
+        modifier
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
@@ -1045,6 +1122,9 @@ private fun PillBtn(
                 }
             }
             .border(0.9.dp, rimBrush, shape)
+    }
+    Box(
+        modifier = surfaceMod
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
