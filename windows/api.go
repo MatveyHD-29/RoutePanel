@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"runtime"
 	"slices"
@@ -234,6 +236,68 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		respond(w, 200, object{"ok": true})
+		return
+	}
+	if input.Action == "export-backup" {
+		raw, err := app.exportBackupJSON()
+		if err != nil {
+			respond(w, 500, object{"error": "Не удалось подготовить резервную копию: " + err.Error()})
+			return
+		}
+		savePath, ok, err := pickSaveFile("routepanel-backup.json")
+		if errors.Is(err, errNativeDialogUnsupported) {
+			respond(w, 200, object{"fallback": true, "name": "routepanel-backup.json", "text": string(raw)})
+			return
+		}
+		if err != nil {
+			respond(w, 400, object{"error": "Не удалось открыть диалог сохранения: " + err.Error()})
+			return
+		}
+		if !ok {
+			respond(w, 200, object{"cancelled": true})
+			return
+		}
+		if err := os.WriteFile(savePath, raw, 0600); err != nil {
+			respond(w, 400, object{"error": "Не удалось сохранить файл: " + err.Error()})
+			return
+		}
+		respond(w, 200, object{"saved": true, "path": savePath})
+		return
+	}
+	if input.Action == "import-backup-file" {
+		openPath, ok, err := pickOpenFile()
+		if errors.Is(err, errNativeDialogUnsupported) {
+			respond(w, 200, object{"fallback": true})
+			return
+		}
+		if err != nil {
+			respond(w, 400, object{"error": "Не удалось открыть диалог выбора файла: " + err.Error()})
+			return
+		}
+		if !ok {
+			respond(w, 200, object{"cancelled": true})
+			return
+		}
+		info, err := os.Stat(openPath)
+		if err != nil {
+			respond(w, 400, object{"error": "Не удалось прочитать файл: " + err.Error()})
+			return
+		}
+		if info.Size() > maxInput {
+			respond(w, 400, object{"error": "Файл резервной копии больше 8 МБ"})
+			return
+		}
+		data, err := os.ReadFile(openPath)
+		if err != nil {
+			respond(w, 400, object{"error": "Не удалось прочитать файл: " + err.Error()})
+			return
+		}
+		imported, err := app.importBackupJSON(data)
+		if err != nil {
+			respond(w, 400, object{"error": err.Error()})
+			return
+		}
+		respond(w, 200, imported)
 		return
 	}
 	if input.Action == "import-backup" {
@@ -1124,20 +1188,38 @@ func profileKey(p profile) string {
 	return p.Name + "\n" + string(raw)
 }
 
+func (app *application) exportBackupJSON() ([]byte, error) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return json.MarshalIndent(app.state, "", "  ")
+}
+
 func (app *application) importBackupJSON(raw []byte) (object, error) {
-	trimmed := strings.TrimSpace(string(raw))
+	trimmed := strings.TrimSpace(strings.TrimPrefix(string(raw), "\uFEFF"))
 	if trimmed == "" {
 		return nil, fmt.Errorf("пустой файл резервной копии")
 	}
 	var payload map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil || payload == nil {
 		return nil, fmt.Errorf("некорректный JSON резервной копии")
+	}
+	hasKnownKey := false
+	for _, k := range []string{"profiles", "subscriptions", "documents", "modules", "confText", "mode", "capture", "activeProfile", "activeProfileId", "activeDoc"} {
+		if _, ok := payload[k]; ok {
+			hasKnownKey = true
+			break
+		}
+	}
+	if !hasKnownKey {
+		return nil, fmt.Errorf("в файле не найдены данные резервной копии RoutePanel")
 	}
 
 	var winState state
-	_ = json.Unmarshal([]byte(trimmed), &winState)
+	if err := json.Unmarshal([]byte(trimmed), &winState); err != nil {
+		return nil, fmt.Errorf("некорректная структура резервной копии: %v", err)
+	}
 
-	// Also support Android backup format (profiles with outboundJson string + confText/confName)
+	// Also support Android backup format (profiles with outboundJson string + confText/confName + activeProfileId)
 	var androidProfiles []struct {
 		ID           string `json:"id"`
 		Name         string `json:"name"`
@@ -1150,7 +1232,7 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		_ = json.Unmarshal(pRaw, &androidProfiles)
 	}
 	var mergedProfiles []profile
-	if len(winState.Profiles) > 0 {
+	if _, hasProfiles := payload["profiles"]; hasProfiles {
 		for i, p := range winState.Profiles {
 			if len(p.Outbound) == 0 && i < len(androidProfiles) && androidProfiles[i].OutboundJson != "" {
 				var ob object
@@ -1171,29 +1253,34 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		}
 	}
 
-	var confText, confName string
+	var confText, confName, androidActiveProfile string
 	if ct, ok := payload["confText"]; ok {
 		_ = json.Unmarshal(ct, &confText)
 	}
 	if cn, ok := payload["confName"]; ok {
 		_ = json.Unmarshal(cn, &confName)
 	}
+	if ap, ok := payload["activeProfileId"]; ok {
+		_ = json.Unmarshal(ap, &androidActiveProfile)
+	}
 
 	app.mu.Lock()
 	defer app.mu.Unlock()
 
-	if len(mergedProfiles) > 0 {
+	if _, ok := payload["profiles"]; ok {
 		app.state.Profiles = mergedProfiles
 	}
-	if len(winState.Subscriptions) > 0 {
+	if _, ok := payload["subscriptions"]; ok {
 		app.state.Subscriptions = winState.Subscriptions
 	}
-	if len(winState.Documents) > 0 {
+	if _, ok := payload["documents"]; ok {
 		app.state.Documents = winState.Documents
-		if winState.ActiveDoc != "" {
+		if _, hasActive := payload["activeDoc"]; hasActive {
 			app.state.ActiveDoc = winState.ActiveDoc
-		} else {
+		} else if len(winState.Documents) > 0 {
 			app.state.ActiveDoc = winState.Documents[0].Name
+		} else {
+			app.state.ActiveDoc = ""
 		}
 	} else if strings.TrimSpace(confText) != "" {
 		name := strings.TrimSpace(confName)
@@ -1206,12 +1293,15 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		_ = app.putDocument(document{Name: name, Text: confText, Enabled: true})
 		app.state.ActiveDoc = name
 	}
-	if len(winState.Modules) > 0 {
+	if _, ok := payload["modules"]; ok {
 		app.state.Modules = winState.Modules
 	}
-	if winState.ActiveProfile != "" {
+	if _, ok := payload["activeProfile"]; ok {
 		app.state.ActiveProfile = winState.ActiveProfile
-	} else if len(app.state.Profiles) > 0 {
+	} else if androidActiveProfile != "" {
+		app.state.ActiveProfile = androidActiveProfile
+	}
+	if app.state.ActiveProfile == "" && len(app.state.Profiles) > 0 {
 		app.state.ActiveProfile = app.state.Profiles[0].ID
 	}
 	if winState.Mode == "rules" || winState.Mode == "proxy" || winState.Mode == "direct" {
@@ -1220,6 +1310,40 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	if winState.Capture == "system" || winState.Capture == "tun" || winState.Capture == "local" {
 		app.state.Capture = winState.Capture
 	}
+	if _, ok := payload["debugLog"]; ok {
+		app.state.DebugLog = winState.DebugLog
+	}
+	if _, ok := payload["disableHttpProxy"]; ok {
+		app.state.DisableHTTPProxy = winState.DisableHTTPProxy
+	}
+	if _, ok := payload["dnsStrategy"]; ok {
+		app.state.DNSStrategy = winState.DNSStrategy
+	}
+	if _, ok := payload["tunStack"]; ok {
+		app.state.TUNStack = winState.TUNStack
+	}
+	if _, ok := payload["tunMtu"]; ok {
+		app.state.TUNMTU = winState.TUNMTU
+	}
+	if _, ok := payload["selectedMembers"]; ok {
+		app.state.SelectedMembers = winState.SelectedMembers
+	}
+	if _, ok := payload["theme"]; ok && (winState.Theme == "dark" || winState.Theme == "light") {
+		app.state.Theme = winState.Theme
+		if activeNativeUI != nil {
+			activeNativeUI.setTheme(winState.Theme == "dark")
+		}
+	}
+	if _, ok := payload["autoStart"]; ok {
+		app.state.AutoStart = winState.AutoStart
+	}
+	if _, ok := payload["subUpdateHours"]; ok {
+		app.state.SubUpdateHours = winState.SubUpdateHours
+	}
+	if _, ok := payload["appIcon"]; ok && contains([]string{"dark", "light", "blue", "metal"}, winState.AppIcon) {
+		app.state.AppIcon = winState.AppIcon
+	}
+
 	if err := app.save(); err != nil {
 		return nil, err
 	}

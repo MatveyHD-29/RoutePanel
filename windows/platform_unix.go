@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,3 +48,9 @@ func killOrphanCoreProcess(pid int) {
 }
 
 func ensureWintunDLL(string) []string { return nil }
+
+var errNativeDialogUnsupported = errors.New("native file dialog unavailable")
+
+func pickSaveFile(string) (string, bool, error) { return "", false, errNativeDialogUnsupported }
+
+func pickOpenFile() (string, bool, error) { return "", false, errNativeDialogUnsupported }

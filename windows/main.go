@@ -439,14 +439,13 @@ func (app *application) handler() http.Handler {
 	mux.HandleFunc("GET /api/state", app.getState)
 	mux.HandleFunc("GET /api/runtime", app.getRuntime)
 	mux.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
-		app.mu.Lock()
-		raw, err := json.MarshalIndent(app.state, "", "  ")
-		app.mu.Unlock()
+		raw, err := app.exportBackupJSON()
 		if err != nil {
 			http.Error(w, "Ошибка экспорта", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="routepanel-backup.json"`)
 		_, _ = w.Write(raw)
 	})
 	mux.HandleFunc("POST /api/action", app.action)

@@ -1517,11 +1517,14 @@ function openDoc(name) {
 }
 
 async function download(doc) {
+  const isJSON = (doc.name || "").toLowerCase().endsWith(".json");
   if (typeof window.showSaveFilePicker === "function") {
     try {
       const handle = await window.showSaveFilePicker({
         suggestedName: doc.name,
-        types: [{description: "Конфигурация / Текст", accept: {"text/plain": [".conf", ".txt", ".module", ".sgmodule", ".js"]}}]
+        types: isJSON
+          ? [{description: "JSON резервная копия", accept: {"application/json": [".json"]}}]
+          : [{description: "Конфигурация / Текст", accept: {"text/plain": [".conf", ".txt", ".module", ".sgmodule", ".js"]}}]
       });
       const writable = await handle.createWritable();
       await writable.write(doc.text);
@@ -1532,11 +1535,13 @@ async function download(doc) {
       if (err?.name === "AbortError") return;
     }
   }
-  const url = URL.createObjectURL(new Blob([doc.text],{type:"text/plain;charset=utf-8"}));
+  const url = URL.createObjectURL(new Blob([doc.text],{type: isJSON ? "application/json;charset=utf-8" : "text/plain;charset=utf-8"}));
   const link = element("a");
   link.href = url;
   link.download = doc.name;
+  document.body.append(link);
   link.click();
+  link.remove();
   setTimeout(() => URL.revokeObjectURL(url),2000);
 }
 
@@ -2727,9 +2732,22 @@ function settings() {
   );
   const backupCard = panel("Резервная копия",
     children(element("div", undefined, "actions"),
-      button("Импорт бэкапа", () => {
+      button("Импорт бэкапа", async () => {
+        try {
+          const res = await api("/api/action", {action: "import-backup-file"});
+          if (res?.cancelled) return;
+          if (!res?.fallback) {
+            await updateState();
+            await pollRuntime();
+            notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+            return;
+          }
+        } catch (err) {
+          notify(err.message || "Ошибка импорта бэкапа", true, true);
+          return;
+        }
         const picker = input("file", "");
-        picker.accept = ".json";
+        picker.accept = ".json,application/json";
         picker.onchange = async () => {
           const file = picker.files?.[0];
           if (!file) return;
@@ -2738,19 +2756,29 @@ function settings() {
             const res = await act({action: "import-backup", text}, null);
             notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
           } catch (err) {
-            notify(err.message, true);
+            notify(err.message || "Ошибка импорта бэкапа", true, true);
           }
         };
         picker.click();
       }, "primary"),
       button("Экспорт бэкапа", async () => {
         try {
+          const res = await api("/api/action", {action: "export-backup"});
+          if (res?.cancelled) return;
+          if (res?.saved) {
+            notify(`Резервная копия сохранена: ${res.path}`, false, true);
+            return;
+          }
+          if (res?.fallback && typeof res.text === "string") {
+            await download({name: res.name || "routepanel-backup.json", text: res.text});
+            return;
+          }
           const resp = await fetch("/api/backup");
           if (!resp.ok) throw new Error("Не удалось выгрузить бэкап");
           const text = await resp.text();
           await download({name: "routepanel-backup.json", text});
         } catch (err) {
-          notify(err.message, true);
+          notify(err.message || "Ошибка экспорта бэкапа", true, true);
         }
       })
     )

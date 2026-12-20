@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -277,4 +278,112 @@ func interruptCore(p *os.Process) error {
 		return err
 	}
 	return nil
+}
+
+var (
+	errNativeDialogUnsupported = errors.New("native file dialog unavailable")
+	comdlg32                   = syscall.NewLazyDLL("comdlg32.dll")
+	getSaveFileNameW           = comdlg32.NewProc("GetSaveFileNameW")
+	getOpenFileNameW           = comdlg32.NewProc("GetOpenFileNameW")
+)
+
+type openFileNameW struct {
+	lStructSize       uint32
+	hwndOwner         uintptr
+	hInstance         uintptr
+	lpstrFilter       *uint16
+	lpstrCustomFilter *uint16
+	nMaxCustFilter    uint32
+	nFilterIndex      uint32
+	lpstrFile         *uint16
+	nMaxFile          uint32
+	lpstrFileTitle    *uint16
+	nMaxFileTitle     uint32
+	lpstrInitialDir   *uint16
+	lpstrTitle        *uint16
+	flags             uint32
+	nFileOffset       uint16
+	nFileExtension    uint16
+	lpstrDefExt       *uint16
+	lCustData         uintptr
+	lpfnHook          uintptr
+	lpTemplateName    *uint16
+	pvReserved        unsafe.Pointer
+	dwReserved        uint32
+	flagsEx           uint32
+}
+
+func nativeDialogOwner() uintptr {
+	if activeNativeUI != nil {
+		return activeNativeUI.hwnd
+	}
+	return 0
+}
+
+func pickSaveFile(defaultName string) (string, bool, error) {
+	buf := make([]uint16, 32768)
+	if u16, err := syscall.UTF16FromString(defaultName); err == nil && len(u16) < len(buf) {
+		copy(buf, u16)
+	}
+	filter := append(utf16Zero("JSON бэкап (*.json)"), utf16Zero("*.json")...)
+	filter = append(filter, utf16Zero("Все файлы (*.*)")...)
+	filter = append(filter, utf16Zero("*.*")...)
+	filter = append(filter, 0)
+	title, _ := syscall.UTF16PtrFromString("Сохранить резервную копию RoutePanel")
+	defExt, _ := syscall.UTF16PtrFromString("json")
+
+	const (
+		ofnOverwritePrompt = 0x00000002
+		ofnNoChangeDir     = 0x00000008
+		ofnPathMustExist   = 0x00000800
+	)
+	ofn := openFileNameW{
+		lStructSize: uint32(unsafe.Sizeof(openFileNameW{})),
+		hwndOwner:   nativeDialogOwner(),
+		lpstrFilter: &filter[0],
+		lpstrFile:   &buf[0],
+		nMaxFile:    uint32(len(buf)),
+		lpstrTitle:  title,
+		flags:       ofnOverwritePrompt | ofnNoChangeDir | ofnPathMustExist,
+		lpstrDefExt: defExt,
+	}
+	r, _, _ := getSaveFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	if r == 0 {
+		return "", false, nil
+	}
+	return syscall.UTF16ToString(buf), true, nil
+}
+
+func pickOpenFile() (string, bool, error) {
+	buf := make([]uint16, 32768)
+	filter := append(utf16Zero("JSON бэкап (*.json)"), utf16Zero("*.json")...)
+	filter = append(filter, utf16Zero("Все файлы (*.*)")...)
+	filter = append(filter, utf16Zero("*.*")...)
+	filter = append(filter, 0)
+	title, _ := syscall.UTF16PtrFromString("Выберите файл резервной копии RoutePanel")
+
+	const (
+		ofnNoChangeDir   = 0x00000008
+		ofnPathMustExist = 0x00000800
+		ofnFileMustExist = 0x00001000
+	)
+	ofn := openFileNameW{
+		lStructSize: uint32(unsafe.Sizeof(openFileNameW{})),
+		hwndOwner:   nativeDialogOwner(),
+		lpstrFilter: &filter[0],
+		lpstrFile:   &buf[0],
+		nMaxFile:    uint32(len(buf)),
+		lpstrTitle:  title,
+		flags:       ofnNoChangeDir | ofnPathMustExist | ofnFileMustExist,
+	}
+	r, _, _ := getOpenFileNameW.Call(uintptr(unsafe.Pointer(&ofn)))
+	if r == 0 {
+		return "", false, nil
+	}
+	return syscall.UTF16ToString(buf), true, nil
+}
+
+func utf16Zero(s string) []uint16 {
+	u, _ := syscall.UTF16FromString(s)
+	return u
 }

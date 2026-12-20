@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -532,4 +533,107 @@ func TestCompileHTTPProxyTUNAndDisabledRulesDoc(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestFullBackupExportImportRoundTrip(t *testing.T) {
+	p1, err := parseProfile("http://user:pass@198.51.100.42:3128#Frankfurt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1.OriginalName = p1.Name
+	p2, err := parseProfile("vless://18849be5-60be-468f-ad9c-9f60b0d70555@198.51.100.43:443?encryption=none&security=tls&sni=example.com#VLESS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2.OriginalName = p2.Name
+
+	orig := state{
+		Profiles: []profile{p1, p2},
+		Subscriptions: []subscription{
+			{ID: "sub-1", Name: "MySub", URL: "https://example.com/sub", Usage: "upload=1; download=2", Updated: "2026-12-20T10:00:00Z"},
+		},
+		Documents: []document{
+			{Name: "rules.conf", Text: "[General]\nipv6 = false\n[Rule]\nDOMAIN-SUFFIX,tbank.ru,DIRECT\nFINAL,PROXY\n", Enabled: true},
+			{Name: "backup.conf", Text: "[Rule]\nFINAL,DIRECT\n", Enabled: false},
+		},
+		Modules: []document{
+			{Name: "extra.module", Text: "[Rule]\nDOMAIN,ads.example,REJECT\n", Enabled: true},
+		},
+		ActiveDoc:        "rules.conf",
+		ActiveProfile:    p2.ID,
+		Mode:             "rules",
+		Capture:          "tun",
+		DebugLog:         true,
+		DisableHTTPProxy: true,
+		DNSStrategy:      "ipv4_only",
+		TUNStack:         "gvisor",
+		TUNMTU:           1500,
+		SelectedMembers:  map[string]string{"ProxyGroup": "node-" + p1.ID},
+		Theme:            "dark",
+		AutoStart:        true,
+		SubUpdateHours:   6,
+		AppIcon:          "blue",
+	}
+
+	dir := t.TempDir()
+	app := &application{dir: dir, state: orig}
+	if err := app.save(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Export full backup JSON.
+	exported, err := app.exportBackupJSON()
+	if err != nil {
+		t.Fatalf("exportBackupJSON: %v", err)
+	}
+
+	// 2. Wipe/mutate in-memory state and state.json on disk.
+	app.state = state{
+		Mode:    "direct",
+		Capture: "local",
+		Theme:   "light",
+		AppIcon: "dark",
+		Documents: []document{
+			{Name: "stale.conf", Text: "[Rule]\nFINAL,DIRECT\n", Enabled: true},
+		},
+	}
+	if err := app.save(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Reject invalid JSON and unrelated JSON objects with clear errors.
+	if _, err := app.importBackupJSON([]byte("not-json")); err == nil {
+		t.Fatalf("expected error on invalid JSON")
+	}
+	if _, err := app.importBackupJSON([]byte(`{"hello":"world"}`)); err == nil {
+		t.Fatalf("expected error on unrelated JSON object")
+	}
+
+	// 4. Import exported backup and verify 1-to-1 restoration (in memory AND persisted to state.json).
+	res, err := app.importBackupJSON(exported)
+	if err != nil {
+		t.Fatalf("importBackupJSON: %v", err)
+	}
+	if res["profiles"] != 2 || res["subscriptions"] != 1 || res["documents"] != 2 {
+		t.Fatalf("unexpected import counts: %v", res)
+	}
+
+	reloaded := &application{dir: dir}
+	if err := reloaded.load(); err != nil {
+		t.Fatalf("reload state.json: %v", err)
+	}
+	// Compare JSON-normalized structs (handles uint64 vs float64 in Outbound map after JSON round-trip).
+	wantJSON, _ := json.Marshal(orig)
+	gotMemJSON, _ := json.Marshal(app.state)
+	gotDiskJSON, _ := json.Marshal(reloaded.state)
+	var wantObj, gotMemObj, gotDiskObj any
+	_ = json.Unmarshal(wantJSON, &wantObj)
+	_ = json.Unmarshal(gotMemJSON, &gotMemObj)
+	_ = json.Unmarshal(gotDiskJSON, &gotDiskObj)
+	if !reflect.DeepEqual(wantObj, gotMemObj) {
+		t.Fatalf("in-memory state mismatch after import:\nwant: %s\ngot:  %s", wantJSON, gotMemJSON)
+	}
+	if !reflect.DeepEqual(wantObj, gotDiskObj) {
+		t.Fatalf("persisted state.json mismatch after import:\nwant: %s\ngot:  %s", wantJSON, gotDiskJSON)
+	}
 }
