@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -188,8 +191,10 @@ fun RoutePanelApp(
     }
 
     RoutePanelTheme(darkTheme = p.isDark) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(p.page)) {
         val isWide = maxWidth >= 600.dp
+        val isHomeTab = tab == 0
+        var scaffoldBottomPadding by remember { mutableStateOf(0.dp) }
         val navItems = listOf(
             Triple("Главная", Icons.Outlined.Public, 0),
             Triple("Серверы", Icons.Outlined.Dns, 1),
@@ -197,8 +202,23 @@ fun RoutePanelApp(
             Triple("Домены", Icons.Outlined.WebAsset, 3),
             Triple("Настройки", Icons.Outlined.Settings, 4)
         )
+
+        // Shared animated globe background layer (above p.page, strictly behind tab content & floating BottomBar)
+        SharedGlobeBackdrop(
+            p = p,
+            state = state,
+            runtime = runtime,
+            geoMap = geoMap,
+            pings = pings,
+            isHomeTab = isHomeTab,
+            isWide = isWide,
+            horizonFromBottom = if (isWide) null else 173.dp + scaffoldBottomPadding,
+            repository = repository,
+            modifier = Modifier.fillMaxSize()
+        )
+
         Scaffold(
-            containerColor = p.page,
+            containerColor = Color.Transparent,
             topBar = {
                 Box(
                     modifier = Modifier
@@ -290,6 +310,7 @@ fun RoutePanelApp(
                 }
             }
         ) { padding ->
+            scaffoldBottomPadding = padding.calculateBottomPadding()
             Row(Modifier.fillMaxSize().padding(padding)) {
                 if (isWide) {
                     Box(
@@ -473,17 +494,17 @@ fun RoutePanelApp(
 }
 
 @Composable
-private fun HomeScreen(
+private fun SharedGlobeBackdrop(
     p: RpPalette,
     state: AppState,
     runtime: RuntimeState,
     geoMap: Map<String, AppRepository.GeoInfo>,
     pings: Map<String, String>,
+    isHomeTab: Boolean,
     isWide: Boolean,
+    horizonFromBottom: Dp?,
     repository: AppRepository? = null,
-    onToggleConnect: () -> Unit,
-    onSelectMode: (String) -> Unit,
-    onOpenServers: () -> Unit
+    modifier: Modifier = Modifier
 ) {
     val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
     LaunchedEffect(active?.server) {
@@ -534,6 +555,64 @@ private fun HomeScreen(
             }
         }
     }
+
+    val inPreview = LocalInspectionMode.current
+    val animatedBgProgress by animateFloatAsState(
+        targetValue = if (isHomeTab) 0f else 1f,
+        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+        label = "globe_tab_bg"
+    )
+    val bgProgress = if (inPreview) (if (isHomeTab) 0f else 1f) else animatedBgProgress
+    val shiftFraction = if (runtime.connected) 0.56f else 0.44f
+
+    BoxWithConstraints(modifier = modifier) {
+        val extraTop = 120.dp
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .requiredHeight(maxHeight + extraTop)
+                .graphicsLayer {
+                    val scale = 1f + 0.10f * bgProgress
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 1f - 0.60f * bgProgress
+                    translationY = (size.height - extraTop.toPx()) * shiftFraction * bgProgress
+                    translationX = if (isWide) -size.width * 0.16f * (1f - bgProgress) else 0f
+                }
+        ) {
+            RealWorldGlobe(
+                connected = runtime.connected,
+                dark = p.isDark,
+                countryCode = geo?.countryCode ?: "",
+                countryName = geo?.country ?: "",
+                targetLat = geo?.lat ?: 50.1,
+                targetLon = geo?.lon ?: 14.4,
+                idleNodes = idleNodes,
+                secondaryNodes = secondaryNodes,
+                horizonFromBottom = horizonFromBottom,
+                interactive = isHomeTab,
+                paused = !isHomeTab,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    p: RpPalette,
+    state: AppState,
+    runtime: RuntimeState,
+    geoMap: Map<String, AppRepository.GeoInfo>,
+    pings: Map<String, String>,
+    isWide: Boolean,
+    repository: AppRepository? = null,
+    onToggleConnect: () -> Unit,
+    onSelectMode: (String) -> Unit,
+    onOpenServers: () -> Unit
+) {
+    val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
     val homeLifecycleOwner = LocalLifecycleOwner.current
     var homeResumed by remember { mutableStateOf(homeLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(homeLifecycleOwner) {
@@ -553,23 +632,6 @@ private fun HomeScreen(
         while (true) {
             nowMs = System.currentTimeMillis()
             delay(1000)
-        }
-    }
-
-    val globeBlock: @Composable (Modifier) -> Unit = { mod ->
-        Box(mod, contentAlignment = Alignment.Center) {
-            RealWorldGlobe(
-                connected = runtime.connected,
-                dark = p.isDark,
-                countryCode = geo?.countryCode ?: "",
-                countryName = geo?.country ?: "",
-                targetLat = geo?.lat ?: 50.1,
-                targetLon = geo?.lon ?: 14.4,
-                idleNodes = idleNodes,
-                secondaryNodes = secondaryNodes,
-                horizonFromBottom = if (isWide) null else 173.dp,
-                modifier = Modifier.fillMaxSize()
-            )
         }
     }
 
@@ -712,19 +774,18 @@ private fun HomeScreen(
     }
 
     if (isWide) {
-        // Two-pane balanced layout for unfolded Fold / tablet screens
+        // Two-pane balanced layout for unfolded Fold / tablet screens (globe sits in shared backdrop on the left)
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            globeBlock(Modifier.weight(1f).fillMaxHeight())
+            Spacer(Modifier.weight(1f))
             controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
         }
     } else {
-        // Phone: full-bleed globe whose lower horizon arc passes strictly through the vertical center of the power button
+        // Phone: floating glass server pill & horizon-straddling power button over shared globe backdrop
         Box(modifier = Modifier.fillMaxSize()) {
-            globeBlock(Modifier.fillMaxSize())
             controlsBlock(
                 Modifier
                     .fillMaxWidth()
@@ -2043,6 +2104,17 @@ private fun HomeScreenPreviewContent(connected: Boolean) {
     )
     RoutePanelTheme(darkTheme = true) {
         Box(Modifier.fillMaxSize().background(p.page)) {
+            SharedGlobeBackdrop(
+                p = p,
+                state = sampleState,
+                runtime = sampleRuntime,
+                geoMap = sampleGeo,
+                pings = mapOf(sampleProfile.id to "119 мс"),
+                isHomeTab = true,
+                isWide = false,
+                horizonFromBottom = 173.dp,
+                modifier = Modifier.fillMaxSize()
+            )
             HomeScreen(
                 p = p,
                 state = sampleState,
@@ -2055,6 +2127,62 @@ private fun HomeScreenPreviewContent(connected: Boolean) {
                 onSelectMode = {},
                 onOpenServers = {}
             )
+        }
+    }
+}
+
+@Preview(name = "Background Tab — Connected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF0A0D12)
+@Composable
+fun BackgroundTabGlobePreview() {
+    val p = rpPalette(true)
+    val sampleProfile = Profile(
+        id = "preview-de",
+        name = "2.26.11.33:3128",
+        type = "http",
+        server = "2.26.11.33",
+        serverPort = 3128,
+        outboundJson = "{}"
+    )
+    val sampleState = AppState(
+        profiles = listOf(sampleProfile),
+        activeProfileId = sampleProfile.id,
+        mode = "rules",
+        theme = "dark"
+    )
+    val sampleRuntime = RuntimeState(connected = true, startedAtMs = System.currentTimeMillis() - 10_000L)
+    val sampleGeo = mapOf("2.26.11.33" to AppRepository.GeoInfo("Германия", "DE", "Frankfurt", 51.16, 10.45))
+    RoutePanelTheme(darkTheme = true) {
+        Box(Modifier.fillMaxSize().background(p.page)) {
+            SharedGlobeBackdrop(
+                p = p,
+                state = sampleState,
+                runtime = sampleRuntime,
+                geoMap = sampleGeo,
+                pings = mapOf(sampleProfile.id to "119 мс"),
+                isHomeTab = false,
+                isWide = false,
+                horizonFromBottom = 261.dp,
+                modifier = Modifier.fillMaxSize()
+            )
+            Column(
+                Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Серверы", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.ink)
+                repeat(3) { idx ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = p.card.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, p.line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("2.26.11.33:3128 #${idx + 1}", color = p.ink, fontWeight = FontWeight.SemiBold)
+                            Text("119 мс", color = p.accent, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }

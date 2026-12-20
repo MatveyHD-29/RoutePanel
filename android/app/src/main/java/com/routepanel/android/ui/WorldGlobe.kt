@@ -101,6 +101,8 @@ fun RealWorldGlobe(
     idleNodes: List<GlobeNode> = emptyList(),
     secondaryNodes: List<GlobeNode> = emptyList(),
     horizonFromBottom: Dp? = null,
+    interactive: Boolean = true,
+    paused: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -140,7 +142,11 @@ fun RealWorldGlobe(
         if (countries.isEmpty()) countries = WorldMapStore.load(context)
     }
 
-    LaunchedEffect(connected, targetLat, targetLon, dragging, isResumed) {
+    LaunchedEffect(connected, targetLat, targetLon, dragging, isResumed, paused) {
+        if (paused) {
+            dragging = false
+            return@LaunchedEffect
+        }
         if (!isResumed) return@LaunchedEffect
         while (true) {
             delay(33) // ~30 FPS only while visible & animating
@@ -197,8 +203,8 @@ fun RealWorldGlobe(
         }
     }
 
-    Canvas(
-        modifier = modifier.pointerInput(Unit) {
+    val canvasModifier = if (interactive) {
+        modifier.pointerInput(Unit) {
             detectDragGestures(
                 onDragStart = { if (!isConnectedLatest) dragging = true },
                 onDragEnd = { dragging = false },
@@ -213,7 +219,11 @@ fun RealWorldGlobe(
                 }
             )
         }
-    ) {
+    } else {
+        modifier
+    }
+
+    Canvas(modifier = canvasModifier) {
         val cx = size.width * 0.5f
         val radius = (minOf(size.width, size.height) * 0.44f * camZoom.toFloat()).coerceAtLeast(40f)
         val cy = if (horizonFromBottom != null) {
