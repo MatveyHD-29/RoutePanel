@@ -4,12 +4,15 @@ import android.app.Activity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -24,9 +27,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -137,23 +146,93 @@ fun RpGlassPill(
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    if (onClick != null) {
-        Surface(
-            onClick = onClick,
-            modifier = modifier,
-            shape = shape,
-            color = color,
-            border = BorderStroke(borderWidth, borderColor),
-            content = content
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMedium),
+        label = "glass_press_scale"
+    )
+    val pressGlow by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 1f else 0f,
+        animationSpec = tween(140),
+        label = "glass_press_glow"
+    )
+
+    // Liquid Glass directional specular rim (bright top catch-light, soft side falloff, subtle bottom reflection)
+    val rimBrush = remember(p.isDark, borderColor) {
+        if (p.isDark) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.42f),
+                0.28f to Color.White.copy(alpha = 0.14f),
+                0.55f to borderColor.copy(alpha = 0.12f),
+                0.85f to Color(0xFF93C5FD).copy(alpha = 0.14f),
+                1.0f to Color.White.copy(alpha = 0.24f)
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.92f),
+                0.35f to borderColor.copy(alpha = 0.25f),
+                1.0f to Color(0xFF0F172A).copy(alpha = 0.14f)
+            )
+        }
+    }
+    val innerSheen = remember(p.isDark) {
+        if (p.isDark) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.11f),
+                0.32f to Color.White.copy(alpha = 0.025f),
+                0.78f to Color.Transparent,
+                1.0f to Color(0xFF93C5FD).copy(alpha = 0.045f)
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = 0.55f),
+                0.4f to Color.Transparent,
+                1.0f to Color(0xFF0F172A).copy(alpha = 0.03f)
+            )
+        }
+    }
+
+    val glassMod = modifier
+        .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
+        .clip(shape)
+        .background(color, shape)
+        .background(innerSheen, shape)
+        .drawWithContent {
+            drawContent()
+            if (pressGlow > 0.01f) {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.White.copy(alpha = 0.16f * pressGlow),
+                        0.7f to Color.White.copy(alpha = 0.04f * pressGlow),
+                        1.0f to Color.Transparent,
+                        center = center,
+                        radius = size.maxDimension * 0.65f
+                    )
+                )
+            }
+        }
+        .border(borderWidth, rimBrush, shape)
+        .then(
+            if (onClick != null) {
+                Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    }
+                )
+            } else Modifier
         )
-    } else {
-        Surface(
-            modifier = modifier,
-            shape = shape,
-            color = color,
-            border = BorderStroke(borderWidth, borderColor),
-            content = content
-        )
+
+    Box(modifier = glassMod) {
+        content()
     }
 }
 
@@ -166,6 +245,7 @@ fun RpGlassSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val selectedIndex = options.indexOfFirst { it.first == selectedKey }.coerceAtLeast(0)
+    val haptic = LocalHapticFeedback.current
     RpGlassPill(
         p = p,
         modifier = modifier.height(44.dp),
@@ -182,12 +262,19 @@ fun RpGlassSegmentedControl(
             val indicatorOffset by animateDpAsState(
                 targetValue = segWidth * selectedIndex,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    dampingRatio = 0.78f,
                     stiffness = Spring.StiffnessMediumLow
                 ),
                 label = "seg_offset"
             )
-            // Sliding matte active capsule
+            val activeRim = remember(p.isDark) {
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = if (p.isDark) 0.45f else 0.85f),
+                    0.5f to Color.White.copy(alpha = 0.10f),
+                    1.0f to Color.White.copy(alpha = 0.22f)
+                )
+            }
+            // Sliding Liquid Glass active capsule
             Box(
                 Modifier
                     .offset(x = indicatorOffset)
@@ -195,6 +282,14 @@ fun RpGlassSegmentedControl(
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(999.dp))
                     .background(p.glassSegmentActive)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.White.copy(alpha = if (p.isDark) 0.14f else 0.45f),
+                            0.5f to Color.Transparent,
+                            1.0f to Color.White.copy(alpha = 0.04f)
+                        )
+                    )
+                    .border(0.8.dp, activeRim, RoundedCornerShape(999.dp))
             )
             Row(Modifier.fillMaxSize()) {
                 options.forEach { (key, title) ->
@@ -212,7 +307,10 @@ fun RpGlassSegmentedControl(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { onSelect(key) }
+                                onClick = {
+                                    if (!isSelected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(key)
+                                }
                             ),
                         contentAlignment = Alignment.Center
                     ) {

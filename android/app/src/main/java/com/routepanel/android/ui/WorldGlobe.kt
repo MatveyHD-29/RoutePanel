@@ -132,7 +132,6 @@ fun RealWorldGlobe(
     var idleLat by remember { mutableDoubleStateOf(26.0) }
     var camLon by remember { mutableDoubleStateOf(if (inPreview && connected) targetLon else 20.0) }
     var camLat by remember { mutableDoubleStateOf(if (inPreview && connected) targetLat else 26.0) }
-    var camZoom by remember { mutableDoubleStateOf(if (inPreview && connected) 1.14 else 1.0) }
     var connectMix by remember { mutableDoubleStateOf(if (inPreview && connected) 1.0 else 0.0) }
     var wasConnected by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -202,12 +201,10 @@ fun RealWorldGlobe(
             val swayLat = if (connected) cos(swayPhase * 0.7) * 1.1 else 0.0
             val destLon = if (connected) targetLon + swayLon else idleLon
             val destLat = if (connected) (targetLat + swayLat).coerceIn(-65.0, 75.0) else idleLat
-            val destZoom = if (connected) 1.14 else 1.0
             val destMix = if (connected) 1.0 else 0.0
 
             camLon = lerpAngle(camLon, destLon, 0.14)
             camLat += (destLat - camLat) * 0.14
-            camZoom += (destZoom - camZoom) * 0.12
             connectMix += (destMix - connectMix) * 0.14
         }
     }
@@ -256,7 +253,7 @@ fun RealWorldGlobe(
 
     Canvas(modifier = canvasModifier) {
         val cx = size.width * 0.5f
-        val radius = (minOf(size.width, size.height) * 0.72f * camZoom.toFloat()).coerceAtLeast(40f)
+        val radius = (minOf(size.width, size.height) * 0.80f).coerceAtLeast(40f)
         val horizonY = when {
             horizonYFromTopPx != null -> horizonYFromTopPx
             horizonFromBottom != null -> size.height - horizonFromBottom.toPx()

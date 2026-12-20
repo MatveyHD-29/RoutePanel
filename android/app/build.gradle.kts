@@ -12,8 +12,8 @@ android {
         applicationId = "com.routepanel.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 32
-        versionName = "2.3.10"
+        versionCode = 33
+        versionName = "2.3.11"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

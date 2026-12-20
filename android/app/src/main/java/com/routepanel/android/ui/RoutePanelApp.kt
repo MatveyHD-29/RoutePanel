@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,17 +34,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
@@ -600,7 +605,13 @@ private fun SharedGlobeBackdrop(
         animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
         label = "globe_tab_bg"
     )
+    val animatedZoomProgress by animateFloatAsState(
+        targetValue = if (runtime.connected) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
+        label = "globe_connected_zoom"
+    )
     val bgProgress = if (inPreview) (if (isHomeTab) 0f else 1f) else animatedBgProgress
+    val zoomProgress = if (inPreview) (if (runtime.connected) 1f else 0f) else animatedZoomProgress
 
     BoxWithConstraints(modifier = modifier) {
         val extraTop = 200.dp
@@ -621,9 +632,12 @@ private fun SharedGlobeBackdrop(
                     }
                 }
                 .graphicsLayer {
-                    val scale = 1f + 0.08f * bgProgress
-                    scaleX = scale
-                    scaleY = scale
+                    val homeScale = 0.74f + 0.26f * zoomProgress
+                    val bgScale = 1.02f
+                    val finalScale = homeScale + (bgScale - homeScale) * bgProgress
+                    transformOrigin = TransformOrigin(0.5f, 0.54f)
+                    scaleX = finalScale
+                    scaleY = finalScale
                     alpha = 1f - 0.65f * bgProgress
                     translationY = (size.height - extraTopPx) * 0.34f * bgProgress
                     translationX = if (isWide) -size.width * 0.16f * (1f - bgProgress) else 0f
@@ -737,25 +751,48 @@ private fun HomeScreen(
                 }
             }
 
-            // Compact glowing blue power button (glow strictly while connected, unclipped via drawBehind)
+            // Compact glowing Apple-style power button (tactile spring press + specular bevel + radial aura while connected)
+            val powerInteraction = remember { MutableInteractionSource() }
+            val powerPressed by powerInteraction.collectIsPressedAsState()
+            val haptic = LocalHapticFeedback.current
+            val powerScale by animateFloatAsState(
+                targetValue = if (powerPressed) 0.92f else 1f,
+                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
+                label = "power_press_scale"
+            )
+            val powerPressBloom by animateFloatAsState(
+                targetValue = if (powerPressed) 1f else 0f,
+                animationSpec = tween(140),
+                label = "power_press_bloom"
+            )
             val btnBrush = when {
                 runtime.connected -> Brush.verticalGradient(
-                    listOf(Color(0xFF4F94FF), Color(0xFF2563EB))
+                    listOf(Color(0xFF5A9DFF), Color(0xFF2563EB))
                 )
                 runtime.connecting -> Brush.verticalGradient(
-                    listOf(Color(0xFF60A5FA).copy(alpha = 0.75f), Color(0xFF2563EB).copy(alpha = 0.85f))
+                    listOf(Color(0xFF60A5FA).copy(alpha = 0.78f), Color(0xFF2563EB).copy(alpha = 0.88f))
                 )
                 p.isDark -> Brush.verticalGradient(
-                    listOf(Color(0xFF252D3D), Color(0xFF171D28))
+                    listOf(Color(0xFF283142), Color(0xFF161C27))
                 )
                 else -> Brush.verticalGradient(
                     listOf(Color(0xFF1E293B), Color(0xFF0F172A))
                 )
             }
-            val btnBorder = when {
-                runtime.connected -> Color(0x6693C5FD)
-                runtime.connecting -> Color(0x5560A5FA)
-                else -> p.glassBorder
+            val btnRimBrush = when {
+                runtime.connected -> Brush.verticalGradient(
+                    0.0f to Color(0xFFD7F0FF).copy(alpha = 0.85f),
+                    0.45f to Color(0xFF93C5FD).copy(alpha = 0.25f),
+                    1.0f to Color(0xFFBEE1FF).copy(alpha = 0.50f)
+                )
+                runtime.connecting -> Brush.verticalGradient(
+                    listOf(Color(0xFF93C5FD).copy(alpha = 0.65f), Color(0xFF60A5FA).copy(alpha = 0.25f))
+                )
+                else -> Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = 0.42f),
+                    0.5f to Color.White.copy(alpha = 0.10f),
+                    1.0f to Color.White.copy(alpha = 0.22f)
+                )
             }
             Box(
                 modifier = Modifier
@@ -763,6 +800,10 @@ private fun HomeScreen(
                     .size(78.dp)
                     .onGloballyPositioned { coords ->
                         onPowerButtonCenterY(coords.positionInRoot().y + coords.size.height * 0.5f)
+                    }
+                    .graphicsLayer {
+                        scaleX = powerScale
+                        scaleY = powerScale
                     }
                     .drawBehind {
                         if (glowAlpha > 0.005f) {
@@ -782,8 +823,29 @@ private fun HomeScreen(
                     }
                     .clip(CircleShape)
                     .background(btnBrush)
-                    .border(1.2.dp, btnBorder, CircleShape)
-                    .clickable(onClick = onToggleConnect),
+                    .drawWithContent {
+                        drawContent()
+                        if (powerPressBloom > 0.01f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to Color.White.copy(alpha = 0.28f * powerPressBloom),
+                                    0.7f to Color.White.copy(alpha = 0.06f * powerPressBloom),
+                                    1.0f to Color.Transparent,
+                                    center = center,
+                                    radius = size.minDimension * 0.65f
+                                )
+                            )
+                        }
+                    }
+                    .border(1.2.dp, btnRimBrush, CircleShape)
+                    .clickable(
+                        interactionSource = powerInteraction,
+                        indication = null,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleConnect()
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -846,8 +908,9 @@ private fun HomeScreen(
                     onDragStart = { startOffset ->
                         val sx = homeOriginX + startOffset.x
                         val sy = homeOriginY + startOffset.y
+                        val activeScale = if (runtime.connected) 1f else 0.74f
                         val inCircle = globeController.radius > 0f &&
-                            hypot(sx - globeController.centerX, sy - globeController.centerY) <= globeController.radius
+                            hypot(sx - globeController.centerX, sy - globeController.centerY) <= globeController.radius * activeScale
                         val aboveControls = controlsTopYInRoot <= 0f || sy < controlsTopYInRoot
                         dragAllowed = inCircle && aboveControls
                         if (dragAllowed) globeController.setDragging(true)
@@ -921,16 +984,85 @@ private fun PillBtn(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(30.dp),
-        color = if (primary) p.controlBg else p.page,
-        border = BorderStroke(1.dp, if (primary) p.controlBg else p.lineStrong),
-        modifier = modifier
-    ) {
-        Box(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-            Text(text, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (primary) p.controlFg else p.ink, maxLines = 1)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "pill_press_scale"
+    )
+    val pressBloom by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(130),
+        label = "pill_press_bloom"
+    )
+    val shape = RoundedCornerShape(999.dp)
+    val bgColor = if (primary) p.controlBg else p.glassBg
+    val rimBrush = remember(primary, p.isDark) {
+        if (primary) {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (p.isDark) 0.85f else 0.55f),
+                0.5f to Color.White.copy(alpha = 0.15f),
+                1.0f to Color.White.copy(alpha = 0.35f)
+            )
+        } else {
+            Brush.verticalGradient(
+                0.0f to Color.White.copy(alpha = if (p.isDark) 0.38f else 0.85f),
+                0.5f to p.lineStrong.copy(alpha = 0.35f),
+                1.0f to Color.White.copy(alpha = if (p.isDark) 0.18f else 0.30f)
+            )
         }
+    }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(shape)
+            .background(bgColor, shape)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.White.copy(alpha = if (primary) 0.18f else if (p.isDark) 0.10f else 0.45f),
+                    0.45f to Color.Transparent,
+                    1.0f to Color.White.copy(alpha = 0.04f)
+                ),
+                shape
+            )
+            .drawWithContent {
+                drawContent()
+                if (pressBloom > 0.01f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            0.0f to Color.White.copy(alpha = 0.22f * pressBloom),
+                            0.75f to Color.White.copy(alpha = 0.05f * pressBloom),
+                            1.0f to Color.Transparent,
+                            center = center,
+                            radius = size.maxDimension * 0.65f
+                        )
+                    )
+                }
+            }
+            .border(0.9.dp, rimBrush, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (primary) p.controlFg else p.ink,
+            maxLines = 1
+        )
     }
 }
 
@@ -1890,7 +2022,7 @@ private fun SettingsScreen(
     ) {
         // Updates card
         item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
                 Row(
                     Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1957,7 +2089,7 @@ private fun SettingsScreen(
         }
 
         item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Внешний вид", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1993,7 +2125,7 @@ private fun SettingsScreen(
         }
 
         item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Автообновление подписок", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2017,7 +2149,7 @@ private fun SettingsScreen(
         }
 
         item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Конфигурация (${state.confName})", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
