@@ -71,6 +71,7 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
 import com.routepanel.android.data.*
 import com.routepanel.android.vpn.RoutePanelVpnService
 import kotlinx.coroutines.delay
@@ -451,6 +452,21 @@ fun RoutePanelApp(
 
         if (!isWide) {
             val dockHaptic = LocalHapticFeedback.current
+            val inPreviewDock = LocalInspectionMode.current
+            // Soft bottom edge scrim behind floating BottomBar so white buttons stay dark while glass remains crystal-clear
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(bottomBarHeight + 28.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.45f to p.page.copy(alpha = if (p.isDark) 0.55f else 0.40f),
+                            1.0f to p.page.copy(alpha = if (p.isDark) 0.88f else 0.72f)
+                        )
+                    )
+            )
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -468,8 +484,8 @@ fun RoutePanelApp(
                     shape = RoundedCornerShape(30.dp),
                     color = p.glassDockBg,
                     borderColor = p.glassBorder,
-                    blurRadius = 10.dp,
-                    scrimAlpha = 0.64f
+                    blurRadius = 8.dp,
+                    scrimAlpha = 0.22f
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
@@ -482,13 +498,39 @@ fun RoutePanelApp(
                             animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
                             label = "dock_tab_indicator"
                         )
-                        // LiquidBottomTabs sliding liquid glass highlight behind active tab
-                        Box(
-                            modifier = Modifier
+                        val dropletShape = RoundedCornerShape(24.dp)
+                        val dropletMod = if (!inPreviewDock && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            Modifier
                                 .offset(x = indicatorX)
                                 .width(tabWidth)
                                 .height(50.dp)
-                                .clip(RoundedCornerShape(24.dp))
+                                .drawBackdrop(
+                                    backdrop = contentBackdrop,
+                                    shape = { dropletShape },
+                                    highlight = { Highlight.Default },
+                                    effects = {
+                                        vibrancy()
+                                        blur(2.dp.toPx())
+                                        lens(
+                                            refractionHeight = 12.dp.toPx(),
+                                            refractionAmount = 24.dp.toPx(),
+                                            depthEffect = true,
+                                            chromaticAberration = true
+                                        )
+                                    },
+                                    onDrawSurface = {
+                                        drawRect(
+                                            if (p.isDark) Color(0xFF4F94FF).copy(alpha = 0.18f)
+                                            else Color(0xFF2563EB).copy(alpha = 0.14f)
+                                        )
+                                    }
+                                )
+                        } else {
+                            Modifier
+                                .offset(x = indicatorX)
+                                .width(tabWidth)
+                                .height(50.dp)
+                                .clip(dropletShape)
                                 .background(
                                     if (p.isDark) Color(0xFF4F94FF).copy(alpha = 0.16f)
                                     else Color(0xFF2563EB).copy(alpha = 0.12f)
@@ -499,9 +541,11 @@ fun RoutePanelApp(
                                         0.0f to Color.White.copy(alpha = if (p.isDark) 0.35f else 0.75f),
                                         1.0f to Color(0xFF60A5FA).copy(alpha = 0.20f)
                                     ),
-                                    RoundedCornerShape(24.dp)
+                                    dropletShape
                                 )
-                        )
+                        }
+                        // LiquidBottomTabs sliding liquid glass droplet behind active tab
+                        Box(dropletMod)
                         Row(
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -860,27 +904,28 @@ private fun HomeScreen(
             val powerSurfaceMod = if (usePowerLiquidGlass) {
                 val glassTintBrush = when {
                     runtime.connected -> Brush.verticalGradient(
-                        listOf(Color(0xFF5A9DFF).copy(alpha = 0.78f), Color(0xFF2563EB).copy(alpha = 0.84f))
+                        listOf(Color(0xFF5A9DFF).copy(alpha = 0.62f), Color(0xFF2563EB).copy(alpha = 0.68f))
                     )
                     runtime.connecting -> Brush.verticalGradient(
-                        listOf(Color(0xFF60A5FA).copy(alpha = 0.65f), Color(0xFF2563EB).copy(alpha = 0.72f))
+                        listOf(Color(0xFF60A5FA).copy(alpha = 0.45f), Color(0xFF2563EB).copy(alpha = 0.52f))
                     )
                     p.isDark -> Brush.verticalGradient(
-                        listOf(Color(0xFF1F2736).copy(alpha = 0.56f), Color(0xFF0E131D).copy(alpha = 0.66f))
+                        listOf(Color(0xFF1F2736).copy(alpha = 0.24f), Color(0xFF0E131D).copy(alpha = 0.32f))
                     )
                     else -> Brush.verticalGradient(
-                        listOf(Color(0xFF1E293B).copy(alpha = 0.74f), Color(0xFF0F172A).copy(alpha = 0.82f))
+                        listOf(Color(0xFF1E293B).copy(alpha = 0.48f), Color(0xFF0F172A).copy(alpha = 0.56f))
                     )
                 }
                 Modifier.drawBackdrop(
                     backdrop = powerBackdrop,
                     shape = { CircleShape },
+                    highlight = { Highlight.Default },
                     effects = {
                         vibrancy()
-                        blur(5.dp.toPx())
+                        blur(4.dp.toPx())
                         lens(
-                            refractionHeight = 14.dp.toPx(),
-                            refractionAmount = 28.dp.toPx(),
+                            refractionHeight = 16.dp.toPx(),
+                            refractionAmount = 32.dp.toPx(),
                             depthEffect = true,
                             chromaticAberration = true
                         )
@@ -982,13 +1027,17 @@ private fun HomeScreen(
                 Text(
                     buildString {
                         append(sess)
-                        if (activePingStr != null) append("  ·  ").append(activePingStr)
-                        append("  ·  ↓ ").append(formatSpeedMbps(runtime.downMbps))
-                        append("  ·  ↑ ").append(formatSpeedMbps(runtime.upMbps))
+                        if (activePingStr != null) append(" · ").append(activePingStr)
+                        append(" · ↓ ").append(formatSpeedMbps(runtime.downMbps))
+                        append(" · ↑ ").append(formatSpeedMbps(runtime.upMbps))
                     },
-                    fontSize = 13.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
-                    color = p.ink.copy(alpha = 0.82f)
+                    color = p.ink.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
                 )
             }
 
@@ -1128,15 +1177,16 @@ private fun PillBtn(
             )
         }
     }
-    val surfaceMod = if (useRealLiquidGlass && backdrop != null) {
-        val tintColor = if (p.isDark) p.glassBg.copy(alpha = 0.48f) else p.glassBg.copy(alpha = 0.56f)
+    val surfaceMod = if (useRealLiquidGlass) {
+        val tintColor = if (p.isDark) Color(0xFF0E1420).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.36f)
         modifier.drawBackdrop(
             backdrop = backdrop,
             shape = { shape },
+            highlight = { Highlight.Default },
             effects = {
                 vibrancy()
-                blur(2.dp.toPx())
-                lens(10.dp.toPx(), 20.dp.toPx(), depthEffect = true, chromaticAberration = true)
+                blur(4.dp.toPx())
+                lens(14.dp.toPx(), 26.dp.toPx(), depthEffect = true, chromaticAberration = true)
             },
             layerBlock = {
                 scaleX = pressScale

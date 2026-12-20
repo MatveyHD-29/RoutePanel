@@ -47,6 +47,7 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -155,8 +156,8 @@ fun RpGlassPill(
     color: Color = p.glassBg,
     borderColor: Color = p.glassBorder,
     borderWidth: Dp = 1.dp,
-    blurRadius: Dp = 6.dp,
-    scrimAlpha: Float = 0.48f,
+    blurRadius: Dp = 4.dp,
+    scrimAlpha: Float = 0.20f,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -192,12 +193,13 @@ fun RpGlassPill(
     } else Modifier
 
     val glassMod = if (useRealLiquidGlass) {
-        // Real Kyant0/AndroidLiquidGlass live backdrop refraction + blur + chromatic dispersion + readable dark scrim + specular rim
-        val surfaceTint = if (p.isDark) Color(0xFF0B0F17).copy(alpha = scrimAlpha) else Color(0xFFF8FAFC).copy(alpha = (scrimAlpha + 0.10f).coerceAtMost(0.82f))
+        // Real Kyant0/AndroidLiquidGlass: crystal-clear convex lens + chromatic aberration + built-in specular Highlight
+        val surfaceTint = if (p.isDark) Color(0xFF0E1420).copy(alpha = scrimAlpha) else Color(0xFFFFFFFF).copy(alpha = (scrimAlpha + 0.14f).coerceAtMost(0.45f))
         modifier
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { shape },
+                highlight = { Highlight.Default },
                 effects = {
                     vibrancy()
                     blur(blurRadius.toPx())
@@ -214,36 +216,9 @@ fun RpGlassPill(
                 },
                 onDrawSurface = {
                     drawRect(surfaceTint)
-                    // Subtle top-left 340deg specular sheen so glass catches light even over dark space
-                    val lightStart = Offset(size.width * 0.28f, 0f)
-                    val lightEnd = Offset(size.width * 0.72f, size.height)
-                    drawRect(
-                        brush = Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = if (p.isDark) 0.14f else 0.45f),
-                            0.25f to Color.Transparent,
-                            0.80f to Color.Transparent,
-                            1.0f to Color(0xFF93C5FD).copy(alpha = if (p.isDark) 0.08f else 0.10f),
-                            start = lightStart,
-                            end = lightEnd
-                        )
-                    )
                     if (pressGlow > 0.01f) {
                         drawRect(Color.White.copy(alpha = 0.16f * pressGlow))
                     }
-                    // Crisp specular rim highlight on top of live refraction
-                    val rim = Brush.linearGradient(
-                        0.0f to Color.White.copy(alpha = if (p.isDark) 0.52f else 0.90f),
-                        0.30f to Color(0xFFD7F0FF).copy(alpha = if (p.isDark) 0.18f else 0.40f),
-                        0.55f to borderColor.copy(alpha = 0.10f),
-                        1.0f to Color.White.copy(alpha = if (p.isDark) 0.30f else 0.55f),
-                        start = lightStart,
-                        end = lightEnd
-                    )
-                    drawOutline(
-                        outline = shape.createOutline(size, layoutDirection, this),
-                        brush = rim,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = (borderWidth * 1.1f).toPx())
-                    )
                 }
             )
             .then(clickMod)
@@ -365,13 +340,38 @@ fun RpGlassSegmentedControl(
                     1.0f to Color.White.copy(alpha = 0.22f)
                 )
             }
-            // Sliding Liquid Glass active capsule
-            Box(
+            val segBackdrop = LocalGlassBackdrop.current
+            val inPreview = LocalInspectionMode.current
+            val pillShape = RoundedCornerShape(999.dp)
+            val activePillMod = if (segBackdrop != null && !inPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Modifier
                     .offset(x = indicatorOffset)
                     .width(segWidth)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(999.dp))
+                    .drawBackdrop(
+                        backdrop = segBackdrop,
+                        shape = { pillShape },
+                        highlight = { Highlight.Default },
+                        effects = {
+                            vibrancy()
+                            blur(2.dp.toPx())
+                            lens(
+                                refractionHeight = 10.dp.toPx(),
+                                refractionAmount = 22.dp.toPx(),
+                                depthEffect = true,
+                                chromaticAberration = true
+                            )
+                        },
+                        onDrawSurface = {
+                            drawRect(if (p.isDark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.52f))
+                        }
+                    )
+            } else {
+                Modifier
+                    .offset(x = indicatorOffset)
+                    .width(segWidth)
+                    .fillMaxHeight()
+                    .clip(pillShape)
                     .background(p.glassSegmentActive)
                     .background(
                         Brush.verticalGradient(
@@ -380,8 +380,10 @@ fun RpGlassSegmentedControl(
                             1.0f to Color.White.copy(alpha = 0.04f)
                         )
                     )
-                    .border(0.8.dp, activeRim, RoundedCornerShape(999.dp))
-            )
+                    .border(0.8.dp, activeRim, pillShape)
+            }
+            // Sliding Liquid Glass active capsule
+            Box(activePillMod)
             Row(Modifier.fillMaxSize()) {
                 options.forEach { (key, title) ->
                     val isSelected = key == selectedKey || (selectedIndex == 0 && key == options.first().first && options.none { it.first == selectedKey })

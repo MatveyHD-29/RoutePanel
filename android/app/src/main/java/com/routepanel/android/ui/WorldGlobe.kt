@@ -433,11 +433,11 @@ fun RealWorldGlobe(
             )
         }
 
-        // Disconnected overview: show server location dots + best ping pills strictly inside visible globe bounds (Home tab only)
+        // Disconnected overview: show server location dots + best ping pills with smooth fade near hemisphere horizon (z: 0.15 -> 0.0)
         if (showIdleBadges && connectMix < 0.5 && idleNodes.isNotEmpty()) {
             val idleAlpha = (1.0 - connectMix * 2.0).toFloat().coerceIn(0f, 1f)
-            val minBadgeY = topSafeInsetPx + 18f
-            val maxBadgeY = (horizonY ?: (cy + radius)) - 44f
+            val minBadgeY = cy - radius + 12f
+            val maxBadgeY = cy + radius - 12f
             val pillTextPx = 12.5.sp.toPx()
             val pillPadH = 9.dp.toPx()
             val pillHalfH = 11.5.dp.toPx()
@@ -445,15 +445,9 @@ fun RealWorldGlobe(
                 textSize = pillTextPx
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
-                alpha = (255 * idleAlpha).toInt()
             }
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (dark) android.graphics.Color.argb((232 * idleAlpha).toInt(), 15, 19, 28)
-                else android.graphics.Color.argb((240 * idleAlpha).toInt(), 255, 255, 255)
-            }
-            val selBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.argb((245 * idleAlpha).toInt(), 37, 99, 235)
-            }
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val selBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
             val placed = mutableListOf<android.graphics.RectF>()
             val fm = pillPaint.fontMetrics
             for (node in idleNodes) {
@@ -462,7 +456,10 @@ fun RealWorldGlobe(
                 val x3 = cos(latR) * sin(dLon)
                 val y3 = cosRLat * sin(latR) - sinRLat * cos(latR) * cos(dLon)
                 val z3 = sinRLat * sin(latR) + cosRLat * cos(latR) * cos(dLon)
-                if (z3 <= 0.08) continue
+                if (z3 <= 0.0) continue
+                val zFade = (z3.toFloat() / 0.15f).coerceIn(0f, 1f)
+                val nodeAlpha = idleAlpha * zFade
+                if (nodeAlpha < 0.02f) continue
                 val sx = cx + radius * x3.toFloat()
                 val sy = cy - radius * y3.toFloat()
                 if (sy < minBadgeY || sy > maxBadgeY) continue
@@ -471,8 +468,8 @@ fun RealWorldGlobe(
                     node.pingMs in 1..149 -> Color(0xFF22C55E)
                     else -> Color(0xFF94A3B8)
                 }
-                drawCircle(if (dark) Color(0xFF0F1115) else Color.White, radius = 7.5f, center = Offset(sx, sy), alpha = idleAlpha)
-                drawCircle(ringColor, radius = 5.2f, center = Offset(sx, sy), alpha = idleAlpha)
+                drawCircle(if (dark) Color(0xFF0F1115) else Color.White, radius = 7.5f, center = Offset(sx, sy), alpha = nodeAlpha)
+                drawCircle(ringColor, radius = 5.2f, center = Offset(sx, sy), alpha = nodeAlpha)
 
                 val tag = if (node.pingText.isNotBlank()) "${node.code.ifBlank { "SRV" }} · ${node.pingText}" else node.code.ifBlank { "SRV" }
                 val tw = pillPaint.measureText(tag)
@@ -480,9 +477,12 @@ fun RealWorldGlobe(
                 if (placed.none { android.graphics.RectF.intersects(it, rect) }) {
                     placed.add(rect)
                     val nc = drawContext.canvas.nativeCanvas
+                    bgPaint.color = if (dark) android.graphics.Color.argb((232 * nodeAlpha).toInt(), 15, 19, 28)
+                    else android.graphics.Color.argb((240 * nodeAlpha).toInt(), 255, 255, 255)
+                    selBgPaint.color = android.graphics.Color.argb((245 * nodeAlpha).toInt(), 37, 99, 235)
                     nc.drawRoundRect(rect, pillHalfH, pillHalfH, if (node.selected) selBgPaint else bgPaint)
                     pillPaint.color = if (node.selected || dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
-                    pillPaint.alpha = (255 * idleAlpha).toInt()
+                    pillPaint.alpha = (255 * nodeAlpha).toInt()
                     val textY = rect.centerY() - (fm.ascent + fm.descent) * 0.5f
                     nc.drawText(tag, rect.left + pillPadH, textY, pillPaint)
                 }
