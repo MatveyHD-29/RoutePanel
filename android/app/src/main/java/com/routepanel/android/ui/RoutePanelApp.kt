@@ -467,7 +467,9 @@ fun RoutePanelApp(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(30.dp),
                     color = p.glassDockBg,
-                    borderColor = p.glassBorder
+                    borderColor = p.glassBorder,
+                    blurRadius = 10.dp,
+                    scrimAlpha = 0.64f
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
@@ -506,8 +508,8 @@ fun RoutePanelApp(
                         ) {
                             navItems.forEach { (label, icon, idx) ->
                                 val active = tab == idx
-                                val activeColor = Color(0xFF4F94FF)
-                                val tint = if (active) activeColor else p.muted
+                                val activeColor = Color(0xFF60A5FA)
+                                val tint = if (active) activeColor else if (p.isDark) Color(0xFFD1D5DB) else p.muted
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
@@ -668,23 +670,28 @@ private fun SharedGlobeBackdrop(
 
     BoxWithConstraints(modifier = modifier) {
         val extraTop = 200.dp
+        val extraSide = 180.dp
         val density = LocalDensity.current
         val extraTopPx = with(density) { extraTop.toPx() }
+        val extraSidePx = with(density) { extraSide.toPx() }
         val topSafeInsetPx = with(density) { topSafeInsetDp.toPx() } + extraTopPx
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .layout { measurable, constraints ->
-                    val extraPx = extraTop.roundToPx()
-                    val h = constraints.maxHeight + extraPx
+                    val extraTopInt = extraTop.roundToPx()
+                    val extraSideInt = extraSide.roundToPx()
+                    val w = constraints.maxWidth + extraSideInt * 2
+                    val h = constraints.maxHeight + extraTopInt
                     val placeable = measurable.measure(
-                        constraints.copy(minHeight = h, maxHeight = h)
+                        constraints.copy(minWidth = w, maxWidth = w, minHeight = h, maxHeight = h)
                     )
                     layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(0, -extraPx)
+                        placeable.place(-extraSideInt, -extraTopInt)
                     }
                 }
                 .graphicsLayer {
+                    clip = false
                     val homeScale = 0.50f + 0.50f * zoomProgress
                     val bgScale = 1.02f
                     val finalScale = homeScale + (bgScale - homeScale) * bgProgress
@@ -693,7 +700,7 @@ private fun SharedGlobeBackdrop(
                     scaleY = finalScale
                     alpha = 1f - 0.65f * bgProgress
                     translationY = (size.height - extraTopPx) * 0.34f * bgProgress
-                    translationX = if (isWide) -size.width * 0.16f * (1f - bgProgress) else 0f
+                    translationX = if (isWide) -(size.width - extraSidePx * 2f) * 0.16f * (1f - bgProgress) else 0f
                 }
         ) {
             RealWorldGlobe(
@@ -709,6 +716,7 @@ private fun SharedGlobeBackdrop(
                 horizonYFromTopPx = exactHorizonYInRootPx?.let { it + extraTopPx },
                 topSafeInsetPx = topSafeInsetPx,
                 extraTopPx = extraTopPx,
+                extraSidePx = extraSidePx,
                 showIdleBadges = isHomeTab,
                 interactive = isHomeTab && controller == null,
                 controller = controller,
@@ -847,6 +855,70 @@ private fun HomeScreen(
                     1.0f to Color.White.copy(alpha = 0.22f)
                 )
             }
+            val powerBackdrop = LocalGlassBackdrop.current
+            val usePowerLiquidGlass = powerBackdrop != null && !inPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val powerSurfaceMod = if (usePowerLiquidGlass) {
+                val glassTintBrush = when {
+                    runtime.connected -> Brush.verticalGradient(
+                        listOf(Color(0xFF5A9DFF).copy(alpha = 0.78f), Color(0xFF2563EB).copy(alpha = 0.84f))
+                    )
+                    runtime.connecting -> Brush.verticalGradient(
+                        listOf(Color(0xFF60A5FA).copy(alpha = 0.65f), Color(0xFF2563EB).copy(alpha = 0.72f))
+                    )
+                    p.isDark -> Brush.verticalGradient(
+                        listOf(Color(0xFF1F2736).copy(alpha = 0.56f), Color(0xFF0E131D).copy(alpha = 0.66f))
+                    )
+                    else -> Brush.verticalGradient(
+                        listOf(Color(0xFF1E293B).copy(alpha = 0.74f), Color(0xFF0F172A).copy(alpha = 0.82f))
+                    )
+                }
+                Modifier.drawBackdrop(
+                    backdrop = powerBackdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        vibrancy()
+                        blur(5.dp.toPx())
+                        lens(
+                            refractionHeight = 14.dp.toPx(),
+                            refractionAmount = 28.dp.toPx(),
+                            depthEffect = true,
+                            chromaticAberration = true
+                        )
+                    },
+                    onDrawSurface = {
+                        drawRect(glassTintBrush)
+                        if (powerPressBloom > 0.01f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to Color.White.copy(alpha = 0.28f * powerPressBloom),
+                                    0.7f to Color.White.copy(alpha = 0.06f * powerPressBloom),
+                                    1.0f to Color.Transparent,
+                                    center = center,
+                                    radius = size.minDimension * 0.65f
+                                )
+                            )
+                        }
+                    }
+                )
+            } else {
+                Modifier
+                    .clip(CircleShape)
+                    .background(btnBrush)
+                    .drawWithContent {
+                        drawContent()
+                        if (powerPressBloom > 0.01f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to Color.White.copy(alpha = 0.28f * powerPressBloom),
+                                    0.7f to Color.White.copy(alpha = 0.06f * powerPressBloom),
+                                    1.0f to Color.Transparent,
+                                    center = center,
+                                    radius = size.minDimension * 0.65f
+                                )
+                            )
+                        }
+                    }
+            }
             Box(
                 modifier = Modifier
                     .padding(vertical = 4.dp)
@@ -874,22 +946,7 @@ private fun HomeScreen(
                             )
                         }
                     }
-                    .clip(CircleShape)
-                    .background(btnBrush)
-                    .drawWithContent {
-                        drawContent()
-                        if (powerPressBloom > 0.01f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0.0f to Color.White.copy(alpha = 0.28f * powerPressBloom),
-                                    0.7f to Color.White.copy(alpha = 0.06f * powerPressBloom),
-                                    1.0f to Color.Transparent,
-                                    center = center,
-                                    radius = size.minDimension * 0.65f
-                                )
-                            )
-                        }
-                    }
+                    .then(powerSurfaceMod)
                     .border(1.2.dp, btnRimBrush, CircleShape)
                     .clickable(
                         interactionSource = powerInteraction,
@@ -929,8 +986,9 @@ private fun HomeScreen(
                         append("  ·  ↓ ").append(formatSpeedMbps(runtime.downMbps))
                         append("  ·  ↑ ").append(formatSpeedMbps(runtime.upMbps))
                     },
-                    fontSize = 12.5.sp,
-                    color = p.muted
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = p.ink.copy(alpha = 0.82f)
                 )
             }
 
@@ -1421,10 +1479,10 @@ private fun ServerRow(
             Surface(onClick = onPing, shape = RoundedCornerShape(20.dp), color = p.panel) {
                 Text(
                     ping,
-                    fontSize = 11.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (ping == "ошибка") RpErr else p.muted,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    color = if (ping == "ошибка") RpErr else p.ink.copy(alpha = 0.86f),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                 )
             }
             IconButton(onClick = onRename, modifier = Modifier.size(26.dp)) {

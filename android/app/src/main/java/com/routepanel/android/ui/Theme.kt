@@ -155,6 +155,8 @@ fun RpGlassPill(
     color: Color = p.glassBg,
     borderColor: Color = p.glassBorder,
     borderWidth: Dp = 1.dp,
+    blurRadius: Dp = 6.dp,
+    scrimAlpha: Float = 0.48f,
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -189,19 +191,19 @@ fun RpGlassPill(
         )
     } else Modifier
 
-    val glassMod = if (useRealLiquidGlass && backdrop != null) {
-        // Real Kyant0/AndroidLiquidGlass live backdrop refraction + blur + chromatic dispersion (Android 12/13+)
-        val surfaceTint = if (p.isDark) color.copy(alpha = 0.42f) else color.copy(alpha = 0.52f)
+    val glassMod = if (useRealLiquidGlass) {
+        // Real Kyant0/AndroidLiquidGlass live backdrop refraction + blur + chromatic dispersion + readable dark scrim + specular rim
+        val surfaceTint = if (p.isDark) Color(0xFF0B0F17).copy(alpha = scrimAlpha) else Color(0xFFF8FAFC).copy(alpha = (scrimAlpha + 0.10f).coerceAtMost(0.82f))
         modifier
             .drawBackdrop(
                 backdrop = backdrop,
                 shape = { shape },
                 effects = {
                     vibrancy()
-                    blur(2.dp.toPx())
+                    blur(blurRadius.toPx())
                     lens(
-                        refractionHeight = 12.dp.toPx(),
-                        refractionAmount = 24.dp.toPx(),
+                        refractionHeight = 16.dp.toPx(),
+                        refractionAmount = 32.dp.toPx(),
                         depthEffect = true,
                         chromaticAberration = true
                     )
@@ -212,9 +214,36 @@ fun RpGlassPill(
                 },
                 onDrawSurface = {
                     drawRect(surfaceTint)
+                    // Subtle top-left 340deg specular sheen so glass catches light even over dark space
+                    val lightStart = Offset(size.width * 0.28f, 0f)
+                    val lightEnd = Offset(size.width * 0.72f, size.height)
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            0.0f to Color.White.copy(alpha = if (p.isDark) 0.14f else 0.45f),
+                            0.25f to Color.Transparent,
+                            0.80f to Color.Transparent,
+                            1.0f to Color(0xFF93C5FD).copy(alpha = if (p.isDark) 0.08f else 0.10f),
+                            start = lightStart,
+                            end = lightEnd
+                        )
+                    )
                     if (pressGlow > 0.01f) {
-                        drawRect(Color.White.copy(alpha = 0.14f * pressGlow))
+                        drawRect(Color.White.copy(alpha = 0.16f * pressGlow))
                     }
+                    // Crisp specular rim highlight on top of live refraction
+                    val rim = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = if (p.isDark) 0.52f else 0.90f),
+                        0.30f to Color(0xFFD7F0FF).copy(alpha = if (p.isDark) 0.18f else 0.40f),
+                        0.55f to borderColor.copy(alpha = 0.10f),
+                        1.0f to Color.White.copy(alpha = if (p.isDark) 0.30f else 0.55f),
+                        start = lightStart,
+                        end = lightEnd
+                    )
+                    drawOutline(
+                        outline = shape.createOutline(size, layoutDirection, this),
+                        brush = rim,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = (borderWidth * 1.1f).toPx())
+                    )
                 }
             )
             .then(clickMod)

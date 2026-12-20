@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +121,7 @@ fun RealWorldGlobe(
     horizonYFromTopPx: Float? = null,
     topSafeInsetPx: Float = 0f,
     extraTopPx: Float = 0f,
+    extraSidePx: Float = 0f,
     showIdleBadges: Boolean = true,
     interactive: Boolean = true,
     controller: GlobeController? = null,
@@ -259,7 +261,9 @@ fun RealWorldGlobe(
 
     Canvas(modifier = canvasModifier) {
         val cx = size.width * 0.5f
-        val radius = (minOf(size.width, size.height) * 0.80f).coerceAtLeast(40f)
+        val screenW = (size.width - extraSidePx * 2f).coerceAtLeast(100f)
+        val screenH = (size.height - extraTopPx).coerceAtLeast(100f)
+        val radius = (minOf(screenW, screenH) * 0.80f).coerceAtLeast(40f)
         val horizonY = when {
             horizonYFromTopPx != null -> horizonYFromTopPx
             horizonFromBottom != null -> size.height - horizonFromBottom.toPx()
@@ -271,7 +275,7 @@ fun RealWorldGlobe(
             size.height * 0.44f
         }
         controller?.let {
-            it.centerX = cx
+            it.centerX = cx - extraSidePx
             it.centerY = cy - extraTopPx
             it.radius = radius
         }
@@ -434,20 +438,24 @@ fun RealWorldGlobe(
             val idleAlpha = (1.0 - connectMix * 2.0).toFloat().coerceIn(0f, 1f)
             val minBadgeY = topSafeInsetPx + 18f
             val maxBadgeY = (horizonY ?: (cy + radius)) - 44f
+            val pillTextPx = 12.5.sp.toPx()
+            val pillPadH = 9.dp.toPx()
+            val pillHalfH = 11.5.dp.toPx()
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = 24f
+                textSize = pillTextPx
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
                 alpha = (255 * idleAlpha).toInt()
             }
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (dark) android.graphics.Color.argb((220 * idleAlpha).toInt(), 15, 17, 21)
-                else android.graphics.Color.argb((235 * idleAlpha).toInt(), 255, 255, 255)
+                color = if (dark) android.graphics.Color.argb((232 * idleAlpha).toInt(), 15, 19, 28)
+                else android.graphics.Color.argb((240 * idleAlpha).toInt(), 255, 255, 255)
             }
             val selBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.argb((240 * idleAlpha).toInt(), 37, 99, 235)
+                color = android.graphics.Color.argb((245 * idleAlpha).toInt(), 37, 99, 235)
             }
             val placed = mutableListOf<android.graphics.RectF>()
+            val fm = pillPaint.fontMetrics
             for (node in idleNodes) {
                 val latR = node.lat * DEG
                 val dLon = node.lon * DEG - rotLonRad
@@ -463,19 +471,20 @@ fun RealWorldGlobe(
                     node.pingMs in 1..149 -> Color(0xFF22C55E)
                     else -> Color(0xFF94A3B8)
                 }
-                drawCircle(if (dark) Color(0xFF0F1115) else Color.White, radius = 6.5f, center = Offset(sx, sy), alpha = idleAlpha)
-                drawCircle(ringColor, radius = 4.5f, center = Offset(sx, sy), alpha = idleAlpha)
+                drawCircle(if (dark) Color(0xFF0F1115) else Color.White, radius = 7.5f, center = Offset(sx, sy), alpha = idleAlpha)
+                drawCircle(ringColor, radius = 5.2f, center = Offset(sx, sy), alpha = idleAlpha)
 
                 val tag = if (node.pingText.isNotBlank()) "${node.code.ifBlank { "SRV" }} · ${node.pingText}" else node.code.ifBlank { "SRV" }
                 val tw = pillPaint.measureText(tag)
-                val rect = android.graphics.RectF(sx + 10f, sy - 16f, sx + 10f + tw + 18f, sy + 16f)
+                val rect = android.graphics.RectF(sx + 10f, sy - pillHalfH, sx + 10f + tw + pillPadH * 2f, sy + pillHalfH)
                 if (placed.none { android.graphics.RectF.intersects(it, rect) }) {
                     placed.add(rect)
                     val nc = drawContext.canvas.nativeCanvas
-                    nc.drawRoundRect(rect, 16f, 16f, if (node.selected) selBgPaint else bgPaint)
+                    nc.drawRoundRect(rect, pillHalfH, pillHalfH, if (node.selected) selBgPaint else bgPaint)
                     pillPaint.color = if (node.selected || dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
                     pillPaint.alpha = (255 * idleAlpha).toInt()
-                    nc.drawText(tag, rect.left + 9f, rect.bottom - 8f, pillPaint)
+                    val textY = rect.centerY() - (fm.ascent + fm.descent) * 0.5f
+                    nc.drawText(tag, rect.left + pillPadH, textY, pillPaint)
                 }
             }
         }
@@ -633,6 +642,10 @@ private fun traceClippedRing(
     var started = false
     var firstX = 0f
     var firstY = 0f
+    var firstOnHorizon = false
+    var firstAngle = 0.0
+    var lastExitAngle = 0.0
+    var pendingExit = false
     fun emit(x3: Float, y3: Float) {
         val sx = cx + radius * x3
         val sy = cy - radius * y3
@@ -643,6 +656,16 @@ private fun traceClippedRing(
             started = true
         } else {
             path.lineTo(sx, sy)
+        }
+    }
+    fun emitHorizonArc(fromAngle: Double, toAngle: Double) {
+        var delta = (toAngle - fromAngle) % (2.0 * PI)
+        if (delta > PI) delta -= 2.0 * PI
+        if (delta < -PI) delta += 2.0 * PI
+        val steps = (abs(delta) / (6.0 * DEG)).toInt().coerceIn(1, 30)
+        for (s in 1..steps) {
+            val a = fromAngle + delta * (s.toDouble() / steps)
+            emit((cos(a) * 1.002).toFloat(), (sin(a) * 1.002).toFloat())
         }
     }
 
@@ -662,11 +685,33 @@ private fun traceClippedRing(
                 ix /= len
                 iy /= len
             }
-            emit(ix, iy)
+            val angle = atan2(iy.toDouble(), ix.toDouble())
+            if (inA) {
+                // Exiting visible hemisphere onto horizon rim
+                emit(ix, iy)
+                lastExitAngle = angle
+                pendingExit = true
+            } else {
+                // Re-entering visible hemisphere from back side: follow circular horizon arc instead of straight chord
+                if (pendingExit) {
+                    emitHorizonArc(lastExitAngle, angle)
+                    pendingExit = false
+                } else {
+                    if (!started) {
+                        firstOnHorizon = true
+                        firstAngle = angle
+                    }
+                    emit(ix, iy)
+                }
+            }
         }
     }
     if (started) {
-        path.lineTo(firstX, firstY)
+        if (pendingExit && firstOnHorizon) {
+            emitHorizonArc(lastExitAngle, firstAngle)
+        } else {
+            path.lineTo(firstX, firstY)
+        }
         path.close()
     }
 }
