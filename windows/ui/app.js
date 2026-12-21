@@ -425,6 +425,36 @@ const geoPending = new Set();
 const geoQueue = [];
 let geoActive = 0;
 let geoUiTimer = null;
+let userGeo = null;
+let userGeoPending = false;
+let userGeoAttempted = false;
+
+function ensureUserGeo(force = false) {
+  if (userGeoPending) return;
+  if (!force && (userGeo || userGeoAttempted)) return;
+  if (current.running) return;
+  userGeoPending = true;
+  userGeoAttempted = true;
+  api("/api/action", {action: "geoip", value: ""}).then(info => {
+    if (info && info.found) {
+      userGeo = {
+        country: info.country || "",
+        countryCode: (info.countryCode || "").toUpperCase(),
+        city: info.city || "",
+        lat: Number(info.lat),
+        lon: Number(info.lon)
+      };
+      if (page === "home") {
+        updateHomeGlobeHUD();
+        if (window.RouteGlobe) {
+          window.RouteGlobe.update(buildGlobePayload(activeProfileObj(), Boolean(current.running)));
+        }
+      }
+    }
+  }).catch(() => {}).finally(() => {
+    userGeoPending = false;
+  });
+}
 
 function scheduleGeoUiRefresh() {
   if (geoUiTimer) return;
@@ -473,17 +503,24 @@ function updateHomeGlobeHUD() {
   const active = activeProfileObj();
   const geo = geoForProfile(active);
   const running = Boolean(current.running);
+  if (!running) ensureUserGeo();
   const coordsEl = $("home-globe-coords");
   const pillEl = $("home-node-pill");
   const badgeTextEl = document.querySelector(".globe-badge span:last-child");
   if (badgeTextEl) {
-    badgeTextEl.textContent = running ? "Туннель активен" : "Отключено · Россия";
+    badgeTextEl.textContent = running
+      ? "Туннель активен"
+      : (userGeo?.country ? `Отключено · ${userGeo.country}` : "Отключено");
   }
   if (coordsEl) {
-    const c = running
-      ? (geo ? {lat: geo.lat, lon: geo.lon} : (window.RouteGlobe ? window.RouteGlobe.coordsForName(active?.name) : {lat: 50.11, lon: 14.43}))
-      : {lat: 55.75, lon: 37.62};
-    coordsEl.textContent = formatCoords(c.lat, c.lon);
+    if (running) {
+      const c = geo ? {lat: geo.lat, lon: geo.lon} : (window.RouteGlobe ? window.RouteGlobe.coordsForName(active?.name) : {lat: 50.11, lon: 14.43});
+      coordsEl.textContent = formatCoords(c.lat, c.lon);
+    } else if (userGeo && Number.isFinite(userGeo.lat) && Number.isFinite(userGeo.lon)) {
+      coordsEl.textContent = formatCoords(userGeo.lat, userGeo.lon);
+    } else {
+      coordsEl.textContent = "—";
+    }
   }
   if (pillEl) {
     if (running && active) {
@@ -495,12 +532,19 @@ function updateHomeGlobeHUD() {
         element("strong", active.name),
         element("span", `${loc} · ${proto}`, "small")
       );
-    } else {
-      const ruFlag = window.RouteGlobe ? window.RouteGlobe.countryFlag("RU") : "🇷🇺";
+    } else if (userGeo && userGeo.country) {
+      const uFlag = window.RouteGlobe ? window.RouteGlobe.countryFlag(userGeo.countryCode) : "🌐";
+      const subParts = [userGeo.city, active ? `Выбран: ${active.name}` : "Без VPN"].filter(Boolean);
       pillEl.replaceChildren(
-        element("span", ruFlag),
-        element("strong", "Россия"),
-        element("span", active ? `Москва · Выбран: ${active.name}` : "Москва · Без VPN", "small")
+        element("span", uFlag),
+        element("strong", userGeo.country),
+        element("span", subParts.join(" · "), "small")
+      );
+    } else {
+      pillEl.replaceChildren(
+        element("span", "🌐"),
+        element("strong", "Без VPN"),
+        element("span", active ? `Выбран: ${active.name}` : "Подключитесь к серверу", "small")
       );
     }
   }
@@ -708,10 +752,10 @@ function notify(text, error = false, force = false) {
 }
 
 const appIconPaths = {
-  dark: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%2314161b'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%233b82f6'%20stroke-width='1.8'/></svg>",
-  light: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%23f4f5f7'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23111215'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%23247bd4'%20stroke-width='1.8'/></svg>",
-  blue: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%231d4ed8'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%2393c5fd'%20stroke-width='1.8'/></svg>",
-  metal: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%23475569'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23f8fafc'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%2338bdf8'%20stroke-width='1.8'/></svg>"
+  dark: "/icon.svg",
+  light: "/icon-light.svg",
+  blue: "/icon-blue.svg",
+  metal: "/icon-metal.svg"
 };
 function applyAppIcon(key) {
   const path = appIconPaths[key] || appIconPaths.dark;
@@ -1167,6 +1211,7 @@ function buildGlobePayload(active, running) {
     countryCode: activeGeo?.countryCode,
     lat: activeGeo?.lat,
     lon: activeGeo?.lon,
+    homeLocation: userGeo,
     idleNodes: [...grouped.values()],
     secondaryNodes
   };
@@ -1372,6 +1417,9 @@ async function pingProfile(p, badgeEl) {
   }
   delays.set(p.id, result);
   finishPingAnim(p.id, result, badgeEl);
+  if (window.RouteGlobe) {
+    window.RouteGlobe.update(buildGlobePayload(activeProfileObj(), Boolean(current.running)));
+  }
 }
 
 async function pingServerList(items) {
@@ -1387,6 +1435,9 @@ async function pingServerList(items) {
     }
   });
   await Promise.all(workers);
+  if (window.RouteGlobe) {
+    window.RouteGlobe.update(buildGlobePayload(activeProfileObj(), Boolean(current.running)));
+  }
   if (page === "home") syncShell();
 }
 
@@ -1641,27 +1692,34 @@ function home() {
   const flag = window.RouteGlobe ? window.RouteGlobe.countryFlag(activeGeo?.countryCode) : "🌐";
   const locText = activeGeo ? [activeGeo.city, activeGeo.country].filter(Boolean).join(", ") : (selected?.outbound?.server || "");
 
+  if (!running) ensureUserGeo();
   // 1. Dotted Globe Hero Panel (clean HUD, no duplicate connect button)
   const globePanel = element("section", undefined, "globe-panel");
   const canvas = element("canvas", undefined, "globe-canvas");
   const badge = children(element("div", undefined, "globe-badge" + (running ? "" : " disconnected")),
     element("span", undefined, "globe-badge-dot"),
-    element("span", running ? "Туннель активен" : "Отключено · Россия"));
-  const displayCoords = running ? coords : {lat: 55.75, lon: 37.62};
-  const coordsPill = element("div", formatCoords(displayCoords.lat, displayCoords.lon), "globe-coords");
+    element("span", running ? "Туннель активен" : (userGeo?.country ? `Отключено · ${userGeo.country}` : "Отключено")));
+  const coordsText = running
+    ? formatCoords(coords.lat, coords.lon)
+    : (userGeo && Number.isFinite(userGeo.lat) && Number.isFinite(userGeo.lon) ? formatCoords(userGeo.lat, userGeo.lon) : "—");
+  const coordsPill = element("div", coordsText, "globe-coords");
   coordsPill.id = "home-globe-coords";
   const hudTop = children(element("div", undefined, "globe-hud-top"), badge, coordsPill);
 
-  const ruFlag = window.RouteGlobe ? window.RouteGlobe.countryFlag("RU") : "🇷🇺";
   const nodePill = running
     ? children(element("div", undefined, "node-pill node-pill-btn"),
         element("span", flag),
         element("strong", selected?.name || "Сервер не выбран"),
         element("span", selected ? `${locText} · ${proto}` : "Нажмите, чтобы добавить сервер", "small"))
-    : children(element("div", undefined, "node-pill node-pill-btn"),
-        element("span", ruFlag),
-        element("strong", "Россия"),
-        element("span", selected ? `Москва · Выбран: ${selected.name}` : "Москва · Без VPN", "small"));
+    : (userGeo && userGeo.country
+      ? children(element("div", undefined, "node-pill node-pill-btn"),
+          element("span", window.RouteGlobe ? window.RouteGlobe.countryFlag(userGeo.countryCode) : "🌐"),
+          element("strong", userGeo.country),
+          element("span", [userGeo.city, selected ? `Выбран: ${selected.name}` : "Без VPN"].filter(Boolean).join(" · "), "small"))
+      : children(element("div", undefined, "node-pill node-pill-btn"),
+          element("span", "🌐"),
+          element("strong", "Без VPN"),
+          element("span", selected ? `Выбран: ${selected.name}` : "Подключитесь к серверу", "small")));
   nodePill.id = "home-node-pill";
   nodePill.setAttribute("role", "button");
   nodePill.setAttribute("tabindex", "0");

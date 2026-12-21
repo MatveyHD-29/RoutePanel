@@ -77,17 +77,17 @@ window.RouteGlobe = (function () {
     return String.fromCodePoint(0x1f1e6 + c.charCodeAt(0) - 65, 0x1f1e6 + c.charCodeAt(1) - 65);
   }
 
-  const REAL_LOC = {
-    countryCode: "RU",
-    country: "Россия",
-    city: "Москва",
-    lat: 55.75,
-    lon: 37.62
+  const NEUTRAL_LOC = {
+    countryCode: "",
+    country: "",
+    city: "",
+    lat: 42.0,
+    lon: 18.0
   };
 
   let rafId = 0;
-  let camLon = REAL_LOC.lon, camLat = REAL_LOC.lat, camZoom = 1.18, connectMix = 0, pulsePhase = 0;
-  let idleLon = REAL_LOC.lon, idleLat = REAL_LOC.lat, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
+  let camLon = NEUTRAL_LOC.lon, camLat = NEUTRAL_LOC.lat, camZoom = 1.18, connectMix = 0, pulsePhase = 0;
+  let idleLon = NEUTRAL_LOC.lon, idleLat = NEUTRAL_LOC.lat, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
   let wasConnected = false;
   let hasInitState = false;
   let glitchStart = 0;
@@ -97,8 +97,8 @@ window.RouteGlobe = (function () {
   let flyStart = 0;
   let flyEnd = 0;
   let flyDuration = 0;
-  let flyFromLon = REAL_LOC.lon;
-  let flyFromLat = REAL_LOC.lat;
+  let flyFromLon = NEUTRAL_LOC.lon;
+  let flyFromLat = NEUTRAL_LOC.lat;
   let flyFromZoom = 1.18;
   let flyFromMix = 0;
   let hitTargets = [];
@@ -107,12 +107,13 @@ window.RouteGlobe = (function () {
     label: "",
     country: "",
     countryCode: "",
-    lat: REAL_LOC.lat,
-    lon: REAL_LOC.lon,
-    realCountry: REAL_LOC.country,
-    realCountryCode: REAL_LOC.countryCode,
-    realLat: REAL_LOC.lat,
-    realLon: REAL_LOC.lon,
+    lat: NEUTRAL_LOC.lat,
+    lon: NEUTRAL_LOC.lon,
+    hasHomeLocation: false,
+    realCountry: "",
+    realCountryCode: "",
+    realLat: NEUTRAL_LOC.lat,
+    realLon: NEUTRAL_LOC.lon,
     idleNodes: [],
     secondaryNodes: [],
     onSelectProfile: null
@@ -707,59 +708,61 @@ window.RouteGlobe = (function () {
         }
       }
 
-      // 4. Disconnected overview: show user's real location (Russia) + grouped server locations
+      // 4. Disconnected overview: show user's real location (when resolved) + grouped server locations with pings
       hitTargets = [];
       const placedBoxes = [];
-      const realPt = project(activeState.realLat, activeState.realLon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
-      if (realMix > 0.04 && realPt.z > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = Math.min(1, realMix);
+      if (activeState.hasHomeLocation) {
+        const realPt = project(activeState.realLat, activeState.realLon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
+        if (realMix > 0.04 && realPt.z > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, realMix);
 
-        // Calm neutral pulse ring for real location
-        const rRing = 7 + ((pulsePhase * 11) % 18);
-        const rRingAlpha = (1 - (rRing - 7) / 18) * 0.45 * realMix;
-        ctx.beginPath();
-        ctx.arc(realPt.x, realPt.y, rRing, 0, Math.PI * 2);
-        ctx.lineWidth = 1.25;
-        ctx.strokeStyle = dark
-          ? `rgba(148, 163, 184, ${rRingAlpha.toFixed(3)})`
-          : `rgba(100, 116, 139, ${rRingAlpha.toFixed(3)})`;
-        ctx.stroke();
-
-        // Neutral location beacon dot
-        ctx.beginPath();
-        ctx.arc(realPt.x, realPt.y, 4.8, 0, Math.PI * 2);
-        ctx.fillStyle = dark ? "#0f1115" : "#ffffff";
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = dark ? "#94a3b8" : "#64748b";
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(realPt.x, realPt.y, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = dark ? "#cbd5e1" : "#475569";
-        ctx.fill();
-
-        const realTitle = activeState.realCountry || REAL_LOC.country;
-        if (realMix > 0.25 && realTitle) {
-          ctx.font = "600 11.5px Inter, 'Segoe UI', sans-serif";
-          const tw = ctx.measureText(realTitle).width;
-          const bw = tw + 18, bh = 23;
-          const lx = realPt.x + 11;
-          const ly = realPt.y - 12;
-          placedBoxes.push({x: lx, y: ly, w: bw, h: bh});
-          ctx.fillStyle = dark ? "rgba(30, 36, 48, 0.92)" : "rgba(241, 245, 249, 0.95)";
+          // Calm neutral pulse ring for real location
+          const rRing = 7 + ((pulsePhase * 11) % 18);
+          const rRingAlpha = (1 - (rRing - 7) / 18) * 0.45 * realMix;
           ctx.beginPath();
-          if (ctx.roundRect) ctx.roundRect(lx, ly, bw, bh, 11.5);
-          else ctx.rect(lx, ly, bw, bh);
-          ctx.fill();
-          ctx.lineWidth = 1;
-          ctx.strokeStyle = dark ? "rgba(148, 163, 184, 0.42)" : "rgba(100, 116, 139, 0.32)";
+          ctx.arc(realPt.x, realPt.y, rRing, 0, Math.PI * 2);
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = dark
+            ? `rgba(148, 163, 184, ${rRingAlpha.toFixed(3)})`
+            : `rgba(100, 116, 139, ${rRingAlpha.toFixed(3)})`;
           ctx.stroke();
-          ctx.fillStyle = dark ? "#e2e8f0" : "#334155";
-          ctx.fillText(realTitle, lx + 9, ly + 15.5);
+
+          // Neutral location beacon dot
+          ctx.beginPath();
+          ctx.arc(realPt.x, realPt.y, 4.8, 0, Math.PI * 2);
+          ctx.fillStyle = dark ? "#0f1115" : "#ffffff";
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = dark ? "#94a3b8" : "#64748b";
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(realPt.x, realPt.y, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = dark ? "#cbd5e1" : "#475569";
+          ctx.fill();
+
+          const realTitle = activeState.realCountry || "";
+          if (realMix > 0.25 && realTitle) {
+            ctx.font = "600 11.5px Inter, 'Segoe UI', sans-serif";
+            const tw = ctx.measureText(realTitle).width;
+            const bw = tw + 18, bh = 23;
+            const lx = realPt.x + 11;
+            const ly = realPt.y - 12;
+            placedBoxes.push({x: lx, y: ly, w: bw, h: bh});
+            ctx.fillStyle = dark ? "rgba(30, 36, 48, 0.92)" : "rgba(241, 245, 249, 0.95)";
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(lx, ly, bw, bh, 11.5);
+            else ctx.rect(lx, ly, bw, bh);
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = dark ? "rgba(148, 163, 184, 0.42)" : "rgba(100, 116, 139, 0.32)";
+            ctx.stroke();
+            ctx.fillStyle = dark ? "#e2e8f0" : "#334155";
+            ctx.fillText(realTitle, lx + 9, ly + 15.5);
+          }
+          ctx.restore();
         }
-        ctx.restore();
       }
 
       const idleNodes = Array.isArray(activeState.idleNodes) ? activeState.idleNodes : [];
@@ -770,7 +773,7 @@ window.RouteGlobe = (function () {
         ctx.font = "600 10.5px Inter, 'Segoe UI', sans-serif";
         for (const node of idleNodes) {
           const pt = project(node.lat, node.lon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
-          if (pt.z <= 0.08) continue;
+          if (pt.z <= 0.02) continue;
 
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, node.selected ? 5 : 4, 0, Math.PI * 2);
@@ -783,9 +786,14 @@ window.RouteGlobe = (function () {
           const tag = node.pingText ? `${node.code || "SRV"} · ${node.pingText}` : (node.code || node.label || "SRV");
           const tw = ctx.measureText(tag).width;
           const bw = tw + 12, bh = 19;
-          const bx = pt.x + 8, by = pt.y - 10;
-          const overlaps = placedBoxes.some(b => bx < b.x + b.w + 4 && bx + bw + 4 > b.x && by < b.y + b.h + 2 && by + bh + 2 > b.y);
-          if (!overlaps) {
+          const candidates = [
+            {bx: pt.x + 8, by: pt.y - 10},
+            {bx: pt.x + 8, by: pt.y + 10},
+            {bx: pt.x - bw - 8, by: pt.y - 10}
+          ];
+          const chosen = candidates.find(c => !placedBoxes.some(b => c.bx < b.x + b.w + 4 && c.bx + bw + 4 > b.x && c.by < b.y + b.h + 2 && c.by + bh + 2 > b.y));
+          if (chosen) {
+            const {bx, by} = chosen;
             placedBoxes.push({x: bx, y: by, w: bw, h: bh});
             ctx.fillStyle = node.selected
               ? (dark ? "#3b82f6" : "#1d4ed8")
@@ -905,6 +913,16 @@ window.RouteGlobe = (function () {
     const nextLat = coords.lat;
     const nextLon = coords.lon;
 
+    const hl = next.homeLocation && typeof next.homeLocation.lat === "number" && typeof next.homeLocation.lon === "number"
+      ? next.homeLocation
+      : null;
+    const nextHasHome = Boolean(hl) || activeState.hasHomeLocation;
+    const nextRealLat = hl ? hl.lat : activeState.realLat;
+    const nextRealLon = hl ? hl.lon : activeState.realLon;
+    const nextRealCountry = hl ? (hl.country || "") : activeState.realCountry;
+    const nextRealCode = hl ? (hl.countryCode || "").toUpperCase() : activeState.realCountryCode;
+    const homeJustArrived = Boolean(hl) && !activeState.hasHomeLocation;
+
     if (hasInitState) {
       const connChanged = activeState.connected !== nextConnected;
       const locChanged =
@@ -916,17 +934,20 @@ window.RouteGlobe = (function () {
 
       if (connChanged) {
         if (nextConnected) {
-          // disconnected -> connected: cinematic glitch (700-780ms) + synced flyover from Russia to VPN country
+          // disconnected -> connected: cinematic glitch (700-780ms) + synced flyover from homeLocation to VPN country
           triggerGlitch(750);
         } else {
-          // connected -> disconnected: glitch (520-580ms) + synced return focus back to Russia
-          idleLon = REAL_LOC.lon;
-          idleLat = REAL_LOC.lat;
+          // connected -> disconnected: glitch (520-580ms) + synced return focus back to homeLocation
+          idleLon = nextRealLon;
+          idleLat = nextRealLat;
           triggerGlitch(550);
         }
       } else if (locChanged) {
         // active VPN server changed while connected (700-780ms)
         triggerGlitch(740);
+      } else if (homeJustArrived && !nextConnected && !isDragging) {
+        idleLon = nextRealLon;
+        idleLat = nextRealLat;
       }
     } else {
       hasInitState = true;
@@ -937,10 +958,10 @@ window.RouteGlobe = (function () {
         camZoom = 1.55;
         connectMix = 1;
       } else {
-        camLon = REAL_LOC.lon;
-        camLat = REAL_LOC.lat;
-        idleLon = REAL_LOC.lon;
-        idleLat = REAL_LOC.lat;
+        camLon = nextRealLon;
+        camLat = nextRealLat;
+        idleLon = nextRealLon;
+        idleLat = nextRealLat;
         camZoom = 1.18;
         connectMix = 0;
       }
@@ -953,10 +974,11 @@ window.RouteGlobe = (function () {
       countryCode: nextCode,
       lat: nextLat,
       lon: nextLon,
-      realCountry: REAL_LOC.country,
-      realCountryCode: REAL_LOC.countryCode,
-      realLat: REAL_LOC.lat,
-      realLon: REAL_LOC.lon,
+      hasHomeLocation: nextHasHome,
+      realCountry: nextRealCountry,
+      realCountryCode: nextRealCode,
+      realLat: nextRealLat,
+      realLon: nextRealLon,
       idleNodes: Array.isArray(next.idleNodes) ? next.idleNodes : activeState.idleNodes,
       secondaryNodes: Array.isArray(next.secondaryNodes) ? next.secondaryNodes : activeState.secondaryNodes,
       onSelectProfile: typeof next.onSelectProfile === "function" ? next.onSelectProfile : activeState.onSelectProfile

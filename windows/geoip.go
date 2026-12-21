@@ -65,7 +65,10 @@ func isPublicGlobalAddr(addr netip.Addr) bool {
 
 func lookupGeoIP(ctx context.Context, host string) (geoInfo, error) {
 	host = strings.Trim(strings.TrimSpace(host), "[]")
-	if host == "" || len(host) > 253 || strings.ContainsAny(host, "/\\ \t\r\n?#") {
+	if host == "" {
+		return lookupSelfGeoIP(ctx)
+	}
+	if len(host) > 253 || strings.ContainsAny(host, "/\\ \t\r\n?#") {
 		return geoInfo{}, fmt.Errorf("invalid host")
 	}
 	geoCacheMu.Lock()
@@ -181,10 +184,42 @@ func cacheGeo(host string, info geoInfo) {
 	geoCacheMu.Unlock()
 }
 
+var (
+	selfGeoMu    sync.Mutex
+	selfGeoCache geoInfo
+	selfGeoAt    time.Time
+)
+
+func lookupSelfGeoIP(ctx context.Context) (geoInfo, error) {
+	selfGeoMu.Lock()
+	if selfGeoCache.Found && time.Since(selfGeoAt) < 10*time.Minute {
+		cached := selfGeoCache
+		selfGeoMu.Unlock()
+		return cached, nil
+	}
+	selfGeoMu.Unlock()
+
+	info, ok := fetchIPWhoIs(ctx, "")
+	if !ok {
+		info, ok = fetchGeoJS(ctx, "")
+	}
+	if !ok {
+		return geoInfo{Found: false}, nil
+	}
+	selfGeoMu.Lock()
+	selfGeoCache = info
+	selfGeoAt = time.Now()
+	selfGeoMu.Unlock()
+	return info, nil
+}
+
 func fetchIPWhoIs(ctx context.Context, ip string) (geoInfo, bool) {
 	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	endpoint := "https://ipwho.is/" + url.PathEscape(ip) + "?lang=ru"
+	endpoint := "https://ipwho.is/?lang=ru"
+	if ip != "" {
+		endpoint = "https://ipwho.is/" + url.PathEscape(ip) + "?lang=ru"
+	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return geoInfo{}, false
@@ -224,7 +259,10 @@ func fetchIPWhoIs(ctx context.Context, ip string) (geoInfo, bool) {
 func fetchGeoJS(ctx context.Context, ip string) (geoInfo, bool) {
 	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	endpoint := "https://get.geojs.io/v1/ip/geo/" + url.PathEscape(ip) + ".json"
+	endpoint := "https://get.geojs.io/v1/ip/geo.json"
+	if ip != "" {
+		endpoint = "https://get.geojs.io/v1/ip/geo/" + url.PathEscape(ip) + ".json"
+	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return geoInfo{}, false

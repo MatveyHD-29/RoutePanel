@@ -337,10 +337,6 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 	}
 	if input.Action == "geoip" {
 		host := strings.TrimSpace(input.Value)
-		if host == "" {
-			respond(w, 400, object{"error": "не указан адрес сервера"})
-			return
-		}
 		info, err := lookupGeoIP(r.Context(), host)
 		if err != nil {
 			respond(w, 200, object{"found": false})
