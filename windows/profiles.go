@@ -533,12 +533,22 @@ func parseWireGuardConf(text string) (profile, bool) {
 
 func parseProfiles(text string) ([]profile, int) {
 	text = strings.TrimSpace(strings.TrimPrefix(text, "\uFEFF"))
+	if strings.HasPrefix(text, "[") {
+		if xray := parseXrayJSONArray(text); len(xray) > 0 {
+			return xray, 0
+		}
+	}
 	if p, ok := parseWireGuardConf(text); ok {
 		return []profile{p}, 0
 	}
 	if !strings.Contains(text, "://") {
 		if decoded, err := decodeBase64(text); err == nil {
-			text = string(decoded)
+			text = strings.TrimSpace(string(decoded))
+			if strings.HasPrefix(text, "[") {
+				if xray := parseXrayJSONArray(text); len(xray) > 0 {
+					return xray, 0
+				}
+			}
 		}
 	}
 	var profiles []profile
@@ -552,6 +562,289 @@ func parseProfiles(text string) ([]profile, int) {
 		profiles = append(profiles, p)
 	}
 	return profiles, rejected
+}
+
+func parseXrayJSONArray(raw string) []profile {
+	var items []object
+	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		return nil
+	}
+	var result []profile
+	for _, item := range items {
+		remarks, _ := item["remarks"].(string)
+		remarks = strings.TrimSpace(remarks)
+		obs, _ := item["outbounds"].([]any)
+		for _, entry := range obs {
+			ob, _ := entry.(object)
+			if ob == nil {
+				continue
+			}
+			proto := strings.ToLower(fmt.Sprint(ob["protocol"]))
+			switch proto {
+			case "vless", "hysteria", "hysteria2", "trojan", "vmess", "shadowsocks":
+				if p, ok := convertXrayOutbound(ob, remarks); ok {
+					result = append(result, p)
+				}
+			default:
+				continue
+			}
+			break
+		}
+	}
+	return result
+}
+
+func convertXrayOutbound(ob object, remarks string) (profile, bool) {
+	proto := strings.ToLower(fmt.Sprint(ob["protocol"]))
+	settings, _ := ob["settings"].(object)
+	stream, _ := ob["streamSettings"].(object)
+	asInt := func(v any, def int) int {
+		if f, ok := v.(float64); ok && int(f) > 0 {
+			return int(f)
+		}
+		return def
+	}
+	asStr := func(m object, key string) string {
+		if m == nil {
+			return ""
+		}
+		s, _ := m[key].(string)
+		return strings.TrimSpace(s)
+	}
+
+	var host string
+	port := 443
+	sb := object{}
+
+	switch proto {
+	case "vless":
+		vnextList, _ := settings["vnext"].([]any)
+		if len(vnextList) == 0 {
+			return profile{}, false
+		}
+		vnext, _ := vnextList[0].(object)
+		users, _ := vnext["users"].([]any)
+		if len(users) == 0 {
+			return profile{}, false
+		}
+		user, _ := users[0].(object)
+		host = asStr(vnext, "address")
+		port = asInt(vnext["port"], 443)
+		if host == "" {
+			return profile{}, false
+		}
+		sb["type"] = "vless"
+		sb["server"] = host
+		sb["server_port"] = port
+		sb["uuid"] = asStr(user, "id")
+		if flow := asStr(user, "flow"); flow != "" {
+			sb["flow"] = flow
+		}
+		applyXrayStreamToSingBox(sb, stream, host)
+	case "hysteria", "hysteria2":
+		host = asStr(settings, "address")
+		port = asInt(settings["port"], 443)
+		if host == "" {
+			return profile{}, false
+		}
+		hySettings, _ := stream["hysteriaSettings"].(object)
+		auth := asStr(hySettings, "auth")
+		if auth == "" {
+			auth = asStr(settings, "auth")
+		}
+		if auth == "" {
+			return profile{}, false
+		}
+		sb["type"] = "hysteria2"
+		sb["server"] = host
+		sb["server_port"] = port
+		sb["password"] = auth
+		tlsObj, _ := stream["tlsSettings"].(object)
+		sni := asStr(tlsObj, "serverName")
+		if sni == "" {
+			sni = host
+		}
+		tls := object{"enabled": true, "server_name": sni, "alpn": []string{"h3"}}
+		if alpnRaw, ok := tlsObj["alpn"].([]any); ok && len(alpnRaw) > 0 {
+			var alpn []string
+			for _, a := range alpnRaw {
+				if s, ok := a.(string); ok && s != "" {
+					alpn = append(alpn, s)
+				}
+			}
+			if len(alpn) > 0 {
+				tls["alpn"] = alpn
+			}
+		}
+		if ins, _ := tlsObj["allowInsecure"].(bool); ins {
+			tls["insecure"] = true
+		}
+		sb["tls"] = tls
+	case "trojan":
+		srvs, _ := settings["servers"].([]any)
+		if len(srvs) == 0 {
+			return profile{}, false
+		}
+		srv, _ := srvs[0].(object)
+		host = asStr(srv, "address")
+		port = asInt(srv["port"], 443)
+		if host == "" {
+			return profile{}, false
+		}
+		sb["type"] = "trojan"
+		sb["server"] = host
+		sb["server_port"] = port
+		sb["password"] = asStr(srv, "password")
+		applyXrayStreamToSingBox(sb, stream, host)
+	case "vmess":
+		vnextList, _ := settings["vnext"].([]any)
+		if len(vnextList) == 0 {
+			return profile{}, false
+		}
+		vnext, _ := vnextList[0].(object)
+		users, _ := vnext["users"].([]any)
+		if len(users) == 0 {
+			return profile{}, false
+		}
+		user, _ := users[0].(object)
+		host = asStr(vnext, "address")
+		port = asInt(vnext["port"], 443)
+		if host == "" {
+			return profile{}, false
+		}
+		sec := asStr(user, "security")
+		if sec == "" {
+			sec = "auto"
+		}
+		sb["type"] = "vmess"
+		sb["server"] = host
+		sb["server_port"] = port
+		sb["uuid"] = asStr(user, "id")
+		sb["security"] = sec
+		sb["alter_id"] = asInt(user["alterId"], 0)
+		applyXrayStreamToSingBox(sb, stream, host)
+	case "shadowsocks":
+		srvs, _ := settings["servers"].([]any)
+		if len(srvs) == 0 {
+			return profile{}, false
+		}
+		srv, _ := srvs[0].(object)
+		host = asStr(srv, "address")
+		port = asInt(srv["port"], 443)
+		if host == "" {
+			return profile{}, false
+		}
+		sb["type"] = "shadowsocks"
+		sb["server"] = host
+		sb["server_port"] = port
+		sb["method"] = asStr(srv, "method")
+		sb["password"] = asStr(srv, "password")
+	default:
+		return profile{}, false
+	}
+
+	name := remarks
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", host, port)
+	}
+	return newProfile(name, sb), true
+}
+
+func applyXrayStreamToSingBox(sb object, stream object, defaultHost string) {
+	if stream == nil {
+		return
+	}
+	asStr := func(m object, key string) string {
+		if m == nil {
+			return ""
+		}
+		s, _ := m[key].(string)
+		return strings.TrimSpace(s)
+	}
+	switch strings.ToLower(asStr(stream, "security")) {
+	case "reality":
+		rs, _ := stream["realitySettings"].(object)
+		sni := asStr(rs, "serverName")
+		if sni == "" {
+			sni = defaultHost
+		}
+		fp := asStr(rs, "fingerprint")
+		if fp == "" {
+			fp = "chrome"
+		}
+		reality := object{"enabled": true}
+		if pbk := asStr(rs, "publicKey"); pbk != "" {
+			reality["public_key"] = pbk
+		}
+		if sid := asStr(rs, "shortId"); sid != "" {
+			reality["short_id"] = sid
+		}
+		sb["tls"] = object{
+			"enabled":     true,
+			"server_name": sni,
+			"utls":        object{"enabled": true, "fingerprint": fp},
+			"reality":     reality,
+		}
+	case "tls":
+		ts, _ := stream["tlsSettings"].(object)
+		sni := asStr(ts, "serverName")
+		if sni == "" {
+			sni = defaultHost
+		}
+		tls := object{"enabled": true, "server_name": sni}
+		if fp := asStr(ts, "fingerprint"); fp != "" {
+			tls["utls"] = object{"enabled": true, "fingerprint": fp}
+		}
+		if alpnRaw, ok := ts["alpn"].([]any); ok && len(alpnRaw) > 0 {
+			var alpn []string
+			for _, a := range alpnRaw {
+				if s, ok := a.(string); ok && s != "" {
+					alpn = append(alpn, s)
+				}
+			}
+			if len(alpn) > 0 {
+				tls["alpn"] = alpn
+			}
+		}
+		if ins, _ := ts["allowInsecure"].(bool); ins {
+			tls["insecure"] = true
+		}
+		sb["tls"] = tls
+	}
+	switch strings.ToLower(asStr(stream, "network")) {
+	case "ws":
+		ws, _ := stream["wsSettings"].(object)
+		tr := object{"type": "ws"}
+		if path := asStr(ws, "path"); path != "" {
+			tr["path"] = path
+		}
+		hdrs, _ := ws["headers"].(object)
+		hostHdr := asStr(hdrs, "Host")
+		if hostHdr == "" {
+			hostHdr = asStr(ws, "host")
+		}
+		if hostHdr != "" {
+			tr["headers"] = object{"Host": hostHdr}
+		}
+		sb["transport"] = tr
+	case "grpc":
+		grpc, _ := stream["grpcSettings"].(object)
+		tr := object{"type": "grpc"}
+		if svc := asStr(grpc, "serviceName"); svc != "" {
+			tr["service_name"] = svc
+		}
+		sb["transport"] = tr
+	case "httpupgrade":
+		hu, _ := stream["httpupgradeSettings"].(object)
+		tr := object{"type": "httpupgrade"}
+		if path := asStr(hu, "path"); path != "" {
+			tr["path"] = path
+		}
+		if hostHdr := asStr(hu, "host"); hostHdr != "" {
+			tr["host"] = hostHdr
+		}
+		sb["transport"] = tr
+	}
 }
 
 func parseShadowrocketVLESS(raw string) (profile, error) {

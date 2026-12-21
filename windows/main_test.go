@@ -637,3 +637,24 @@ func TestFullBackupExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("persisted state.json mismatch after import:\nwant: %s\ngot:  %s", wantJSON, gotDiskJSON)
 	}
 }
+
+func TestParseXrayJSONArray(t *testing.T) {
+	sample := `[
+		{"remarks":"EU Auto #1","outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"89.34.64.168","port":443,"users":[{"id":"11111111-1111-1111-1111-111111111111","flow":"xtls-rprx-vision"}]}]},"streamSettings":{"network":"tcp","security":"reality","realitySettings":{"serverName":"example.net","publicKey":"PUBKEY","shortId":"abcd","fingerprint":"firefox"}}}]},
+		{"remarks":"EU Auto #2","outbounds":[{"tag":"proxy","protocol":"hysteria","settings":{"address":"89.34.64.43","port":443,"version":2},"streamSettings":{"network":"hysteria","hysteriaSettings":{"version":2,"auth":"secretpass"},"security":"tls","tlsSettings":{"serverName":"cdn.example.net","alpn":["h3"]}}}]},
+		{"remarks":"Decoy","outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"google.com","port":443,"users":[{"id":"22222222-2222-2222-2222-222222222222"}]}]}}]}
+	]`
+	profiles, rejected := parseProfiles(sample)
+	if rejected != 0 || len(profiles) != 3 {
+		t.Fatalf("expected 3 parsed profiles, got %d (rejected %d)", len(profiles), rejected)
+	}
+	if profiles[0].Outbound["type"] != "vless" || profiles[0].Outbound["server"] != "89.34.64.168" {
+		t.Fatalf("unexpected vless outbound: %+v", profiles[0].Outbound)
+	}
+	if profiles[1].Outbound["type"] != "hysteria2" || profiles[1].Outbound["server"] != "89.34.64.43" || profiles[1].Outbound["password"] != "secretpass" {
+		t.Fatalf("unexpected hysteria2 outbound: %+v", profiles[1].Outbound)
+	}
+	if !isDummyProfile(profiles[2]) || isDummyProfile(profiles[0]) || isDummyProfile(profiles[1]) {
+		t.Fatalf("dummy profile detection failed")
+	}
+}

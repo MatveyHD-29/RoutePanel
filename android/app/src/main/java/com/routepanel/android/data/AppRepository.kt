@@ -387,18 +387,17 @@ class AppRepository(private val context: Context) {
         return hash
     }
 
-    private fun isDummySubscription(profiles: List<Profile>): Boolean {
-        if (profiles.isEmpty()) return true
-        return profiles.all { p ->
-            p.server == "0.0.0.0" ||
-                p.server == "127.0.0.1" ||
-                p.name.contains("not supported", ignoreCase = true) ||
-                p.name.contains("Обновите подписку", ignoreCase = true)
-        }
+    private fun isDummyProfile(p: Profile): Boolean {
+        val host = p.server.trim().lowercase()
+        return host == "0.0.0.0" ||
+            host == "127.0.0.1" ||
+            host == "google.com" ||
+            p.name.contains("not supported", ignoreCase = true) ||
+            p.name.contains("Обновите подписку", ignoreCase = true)
     }
 
     private fun fetchSubscriptionProfiles(urlStr: String): Pair<List<Profile>, String> {
-        val agents = listOf("HiddifyNext/2.5.7", "v2rayNG/1.9.16", "Happ/2.5.0", "Shadowrocket/2100")
+        val agents = listOf("Happ/2.5.0", "HiddifyNext/2.5.7", "v2rayNG/1.9.16", "Shadowrocket/2100")
         var fallback: Pair<List<Profile>, String>? = null
         var lastError: Throwable? = null
         for (ua in agents) {
@@ -406,8 +405,9 @@ class AppRepository(private val context: Context) {
                 val (body, usage) = fetchUrl(urlStr, ua)
                 val (parsed, _) = ProfileParser.parseMany(body)
                 if (parsed.isNotEmpty()) {
-                    if (!isDummySubscription(parsed)) {
-                        return parsed to usage
+                    val real = parsed.filterNot { isDummyProfile(it) }
+                    if (real.isNotEmpty()) {
+                        return real to usage
                     }
                     if (fallback == null) fallback = parsed to usage
                 }

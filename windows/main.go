@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -658,38 +659,64 @@ func deviceHWID() string {
 }
 
 func fetch(ctx context.Context, address string) ([]byte, http.Header, error) {
+	return fetchWithOptions(ctx, address, "Happ/2.5.0", "")
+}
+
+func fetchWithOptions(ctx context.Context, address, userAgent, proxyAddr string) ([]byte, http.Header, error) {
 	parsed, err := safeRemoteURL(address)
 	if err != nil {
 		return nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", parsed.String(), nil)
-	if err != nil {
-		return nil, nil, fmt.Errorf("некорректная ссылка")
+	if userAgent == "" {
+		userAgent = "Happ/2.5.0"
 	}
-	req.Header.Set("User-Agent", "HiddifyNext/2.5.7")
-	req.Header.Set("x-hwid", deviceHWID())
-	req.Header.Set("x-device-os", "Windows")
-	req.Header.Set("x-ver-os", "11")
-	req.Header.Set("x-device-model", "PC")
-	client := &http.Client{
-		Timeout:   20 * time.Second,
-		Transport: safeFetchTransport,
-		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return fmt.Errorf("слишком много перенаправлений")
+	doReq := func(tr *http.Transport) ([]byte, http.Header, error) {
+		req, err := http.NewRequestWithContext(ctx, "GET", parsed.String(), nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("некорректная ссылка")
+		}
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("x-hwid", deviceHWID())
+		req.Header.Set("x-device-os", "Windows")
+		req.Header.Set("x-ver-os", "11")
+		req.Header.Set("x-device-model", "PC")
+		req.Header.Set("Accept", "*/*")
+		client := &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: tr,
+			CheckRedirect: func(next *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return fmt.Errorf("слишком много перенаправлений")
+				}
+				_, err := safeRemoteURL(next.URL.String())
+				return err
+			},
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return nil, nil, fmt.Errorf("ошибка подключения к источнику")
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			return nil, nil, fmt.Errorf("источник вернул HTTP %d", res.StatusCode)
+		}
+		raw, err := readLimited(res.Body)
+		return raw, res.Header, err
+	}
+
+	raw, hdr, err := doReq(safeFetchTransport)
+	if err != nil && proxyAddr != "" {
+		if pu, parseErr := url.Parse(proxyAddr); parseErr == nil {
+			proxyTr := &http.Transport{
+				Proxy:                 http.ProxyURL(pu),
+				TLSHandshakeTimeout:   10 * time.Second,
+				ResponseHeaderTimeout: 15 * time.Second,
 			}
-			_, err := safeRemoteURL(next.URL.String())
-			return err
-		},
+			defer proxyTr.CloseIdleConnections()
+			if pRaw, pHdr, pErr := doReq(proxyTr); pErr == nil {
+				return pRaw, pHdr, nil
+			}
+		}
 	}
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, nil, fmt.Errorf("ошибка подключения к источнику")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil, nil, fmt.Errorf("источник вернул HTTP %d", res.StatusCode)
-	}
-	raw, err := readLimited(res.Body)
-	return raw, res.Header, err
+	return raw, hdr, err
 }

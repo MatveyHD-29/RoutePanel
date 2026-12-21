@@ -9,7 +9,16 @@ import java.net.URLDecoder
 object ProfileParser {
 
     fun parseMany(raw: String): Pair<List<Profile>, Int> {
-        val text = maybeDecodeBase64(raw.trim())
+        val trimmed = raw.trim().removePrefix("\uFEFF")
+        if (trimmed.startsWith("[")) {
+            val xray = parseXrayJsonArray(trimmed)
+            if (xray.isNotEmpty()) return xray to 0
+        }
+        val text = maybeDecodeBase64(trimmed)
+        if (text.trimStart().startsWith("[")) {
+            val xray = parseXrayJsonArray(text.trim())
+            if (xray.isNotEmpty()) return xray to 0
+        }
         val profiles = mutableListOf<Profile>()
         var rejected = 0
         for (line in text.lines()) {
@@ -19,6 +28,192 @@ object ProfileParser {
             if (parsed != null) profiles.add(parsed) else rejected++
         }
         return profiles to rejected
+    }
+
+    private fun parseXrayJsonArray(raw: String): List<Profile> {
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<Profile>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val remarks = item.optString("remarks").trim()
+            val outbounds = item.optJSONArray("outbounds") ?: continue
+            var proxyOb: JSONObject? = null
+            for (j in 0 until outbounds.length()) {
+                val ob = outbounds.optJSONObject(j) ?: continue
+                val proto = ob.optString("protocol").lowercase()
+                if (proto in setOf("vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2", "socks", "http")) {
+                    proxyOb = ob
+                    break
+                }
+            }
+            if (proxyOb == null) continue
+            val converted = convertXrayOutbound(proxyOb, remarks) ?: continue
+            out.add(converted)
+        }
+        return out
+    }
+
+    private fun convertXrayOutbound(ob: JSONObject, remarks: String): Profile? {
+        val proto = ob.optString("protocol").lowercase()
+        val settings = ob.optJSONObject("settings") ?: JSONObject()
+        val stream = ob.optJSONObject("streamSettings") ?: JSONObject()
+        val sb = JSONObject()
+        var host = ""
+        var port = 443
+        val sbType: String
+
+        when (proto) {
+            "vless" -> {
+                val vnext = settings.optJSONArray("vnext")?.optJSONObject(0) ?: return null
+                val user = vnext.optJSONArray("users")?.optJSONObject(0) ?: return null
+                host = vnext.optString("address").trim()
+                port = vnext.optInt("port", 443)
+                if (host.isEmpty() || port <= 0) return null
+                sbType = "vless"
+                sb.put("type", "vless")
+                sb.put("server", host)
+                sb.put("server_port", port)
+                sb.put("uuid", user.optString("id"))
+                val flow = user.optString("flow").trim()
+                if (flow.isNotEmpty()) sb.put("flow", flow)
+                applyXrayStreamToSingBox(sb, stream, host)
+            }
+            "hysteria", "hysteria2" -> {
+                host = settings.optString("address").trim()
+                port = settings.optInt("port", 443)
+                if (host.isEmpty() || port <= 0) return null
+                val hySettings = stream.optJSONObject("hysteriaSettings")
+                val auth = hySettings?.optString("auth")?.takeIf { it.isNotBlank() }
+                    ?: settings.optString("auth").takeIf { it.isNotBlank() }
+                    ?: return null
+                sbType = "hysteria2"
+                sb.put("type", "hysteria2")
+                sb.put("server", host)
+                sb.put("server_port", port)
+                sb.put("password", auth)
+                val tlsObj = stream.optJSONObject("tlsSettings")
+                val tls = JSONObject().put("enabled", true)
+                val sni = tlsObj?.optString("serverName")?.takeIf { it.isNotBlank() } ?: host
+                tls.put("server_name", sni)
+                val alpnArr = tlsObj?.optJSONArray("alpn")
+                if (alpnArr != null && alpnArr.length() > 0) {
+                    tls.put("alpn", alpnArr)
+                } else {
+                    tls.put("alpn", JSONArray().put("h3"))
+                }
+                if (tlsObj?.optBoolean("allowInsecure", false) == true) tls.put("insecure", true)
+                sb.put("tls", tls)
+            }
+            "trojan" -> {
+                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: return null
+                host = srv.optString("address").trim()
+                port = srv.optInt("port", 443)
+                if (host.isEmpty() || port <= 0) return null
+                sbType = "trojan"
+                sb.put("type", "trojan")
+                sb.put("server", host)
+                sb.put("server_port", port)
+                sb.put("password", srv.optString("password"))
+                applyXrayStreamToSingBox(sb, stream, host)
+            }
+            "vmess" -> {
+                val vnext = settings.optJSONArray("vnext")?.optJSONObject(0) ?: return null
+                val user = vnext.optJSONArray("users")?.optJSONObject(0) ?: return null
+                host = vnext.optString("address").trim()
+                port = vnext.optInt("port", 443)
+                if (host.isEmpty() || port <= 0) return null
+                sbType = "vmess"
+                sb.put("type", "vmess")
+                sb.put("server", host)
+                sb.put("server_port", port)
+                sb.put("uuid", user.optString("id"))
+                sb.put("security", user.optString("security", "auto").ifBlank { "auto" })
+                sb.put("alter_id", user.optInt("alterId", 0))
+                applyXrayStreamToSingBox(sb, stream, host)
+            }
+            "shadowsocks" -> {
+                val srv = settings.optJSONArray("servers")?.optJSONObject(0) ?: return null
+                host = srv.optString("address").trim()
+                port = srv.optInt("port", 443)
+                if (host.isEmpty() || port <= 0) return null
+                sbType = "shadowsocks"
+                sb.put("type", "shadowsocks")
+                sb.put("server", host)
+                sb.put("server_port", port)
+                sb.put("method", srv.optString("method"))
+                sb.put("password", srv.optString("password"))
+            }
+            else -> return null
+        }
+
+        val name = remarks.ifBlank { "$host:$port" }
+        return Profile(
+            name = name,
+            type = sbType,
+            server = host,
+            serverPort = port,
+            outboundJson = sb.toString()
+        )
+    }
+
+    private fun applyXrayStreamToSingBox(sb: JSONObject, stream: JSONObject, defaultHost: String) {
+        val security = stream.optString("security").lowercase()
+        when (security) {
+            "reality" -> {
+                val rs = stream.optJSONObject("realitySettings") ?: JSONObject()
+                val tls = JSONObject().put("enabled", true)
+                val sni = rs.optString("serverName").ifBlank { defaultHost }
+                tls.put("server_name", sni)
+                val fp = rs.optString("fingerprint").ifBlank { "chrome" }
+                tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                val reality = JSONObject().put("enabled", true)
+                val pbk = rs.optString("publicKey")
+                if (pbk.isNotBlank()) reality.put("public_key", pbk)
+                val sid = rs.optString("shortId")
+                if (sid.isNotBlank()) reality.put("short_id", sid)
+                tls.put("reality", reality)
+                sb.put("tls", tls)
+            }
+            "tls" -> {
+                val ts = stream.optJSONObject("tlsSettings") ?: JSONObject()
+                val tls = JSONObject().put("enabled", true)
+                val sni = ts.optString("serverName").ifBlank { defaultHost }
+                tls.put("server_name", sni)
+                val fp = ts.optString("fingerprint")
+                if (fp.isNotBlank()) tls.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                val alpn = ts.optJSONArray("alpn")
+                if (alpn != null && alpn.length() > 0) tls.put("alpn", alpn)
+                if (ts.optBoolean("allowInsecure", false)) tls.put("insecure", true)
+                sb.put("tls", tls)
+            }
+        }
+        when (stream.optString("network").lowercase()) {
+            "ws" -> {
+                val ws = stream.optJSONObject("wsSettings") ?: JSONObject()
+                val tr = JSONObject().put("type", "ws")
+                val path = ws.optString("path")
+                if (path.isNotBlank()) tr.put("path", path)
+                val hostHdr = ws.optJSONObject("headers")?.optString("Host").orEmpty().ifBlank { ws.optString("host") }
+                if (hostHdr.isNotBlank()) tr.put("headers", JSONObject().put("Host", hostHdr))
+                sb.put("transport", tr)
+            }
+            "grpc" -> {
+                val grpc = stream.optJSONObject("grpcSettings") ?: JSONObject()
+                val tr = JSONObject().put("type", "grpc")
+                val svc = grpc.optString("serviceName")
+                if (svc.isNotBlank()) tr.put("service_name", svc)
+                sb.put("transport", tr)
+            }
+            "httpupgrade" -> {
+                val hu = stream.optJSONObject("httpupgradeSettings") ?: JSONObject()
+                val tr = JSONObject().put("type", "httpupgrade")
+                val path = hu.optString("path")
+                if (path.isNotBlank()) tr.put("path", path)
+                val hostHdr = hu.optString("host")
+                if (hostHdr.isNotBlank()) tr.put("host", hostHdr)
+                sb.put("transport", tr)
+            }
+        }
     }
 
     private fun maybeDecodeBase64(input: String): String {

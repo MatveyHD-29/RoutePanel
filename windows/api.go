@@ -1100,19 +1100,68 @@ func (app *application) applySubscriptionProfiles(subID string, profiles []profi
 	app.selectProfile()
 }
 
+func isDummyProfile(p profile) bool {
+	host, _ := p.Outbound["server"].(string)
+	host = strings.ToLower(strings.TrimSpace(host))
+	nameLower := strings.ToLower(p.Name)
+	return host == "0.0.0.0" ||
+		host == "127.0.0.1" ||
+		host == "google.com" ||
+		strings.Contains(nameLower, "not supported") ||
+		strings.Contains(nameLower, "обновите подписку")
+}
+
+func (app *application) activeProxyURL() string {
+	if app.core != nil && app.proxyPort > 0 {
+		return fmt.Sprintf("http://127.0.0.1:%d", app.proxyPort)
+	}
+	return ""
+}
+
 func (app *application) updateSubscription(ctx context.Context, sub subscription) (subscription, int, error) {
-	text, headers, err := fetch(ctx, sub.URL)
-	if err != nil {
-		return sub, 0, err
+	proxyAddr := app.activeProxyURL()
+	agents := []string{"Happ/2.5.0", "HiddifyNext/2.5.7", "v2rayNG/1.9.16", "Shadowrocket/2100"}
+	var bestProfiles []profile
+	var bestHeaders http.Header
+	var lastErr error
+	var lastRejected int
+	for _, ua := range agents {
+		text, headers, err := fetchWithOptions(ctx, sub.URL, ua, proxyAddr)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		profiles, rejected := parseProfiles(string(text))
+		lastRejected = rejected
+		if len(profiles) == 0 {
+			continue
+		}
+		var real []profile
+		for _, p := range profiles {
+			if !isDummyProfile(p) {
+				real = append(real, p)
+			}
+		}
+		if len(real) > 0 {
+			bestProfiles = real
+			bestHeaders = headers
+			break
+		}
+		if len(bestProfiles) == 0 {
+			bestProfiles = profiles
+			bestHeaders = headers
+		}
 	}
-	profiles, rejected := parseProfiles(string(text))
-	if len(profiles) == 0 {
-		return sub, 0, fmt.Errorf("в подписке не найдено поддерживаемых серверов (отклонено: %d)", rejected)
+	if len(bestProfiles) == 0 {
+		if lastErr != nil {
+			return sub, 0, lastErr
+		}
+		return sub, 0, fmt.Errorf("в подписке не найдено поддерживаемых серверов (отклонено: %d)", lastRejected)
 	}
-	app.applySubscriptionProfiles(sub.ID, profiles)
-	sub.Usage = headers.Get("Subscription-Userinfo")
+	app.applySubscriptionProfiles(sub.ID, bestProfiles)
+	sub.Usage = bestHeaders.Get("Subscription-Userinfo")
 	sub.Updated = time.Now().Format(time.RFC3339)
-	return sub, len(profiles), nil
+	return sub, len(bestProfiles), nil
 }
 
 func (app *application) autoRefreshLoop(stop <-chan struct{}) {
