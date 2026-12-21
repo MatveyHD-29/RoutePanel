@@ -77,22 +77,164 @@ window.RouteGlobe = (function () {
     return String.fromCodePoint(0x1f1e6 + c.charCodeAt(0) - 65, 0x1f1e6 + c.charCodeAt(1) - 65);
   }
 
+  const REAL_LOC = {
+    countryCode: "RU",
+    country: "Россия",
+    city: "Москва",
+    lat: 55.75,
+    lon: 37.62
+  };
+
   let rafId = 0;
-  let camLon = 22, camLat = 34, camZoom = 1.0, connectMix = 0, pulsePhase = 0;
-  let idleLon = 22, idleLat = 34, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
+  let camLon = REAL_LOC.lon, camLat = REAL_LOC.lat, camZoom = 1.18, connectMix = 0, pulsePhase = 0;
+  let idleLon = REAL_LOC.lon, idleLat = REAL_LOC.lat, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
   let wasConnected = false;
+  let hasInitState = false;
+  let glitchStart = 0;
+  let glitchEnd = 0;
+  let glitchDuration = 0;
+  let glitchScratch = null;
+  let flyStart = 0;
+  let flyEnd = 0;
+  let flyDuration = 0;
+  let flyFromLon = REAL_LOC.lon;
+  let flyFromLat = REAL_LOC.lat;
+  let flyFromZoom = 1.18;
+  let flyFromMix = 0;
   let hitTargets = [];
   let activeState = {
     connected: false,
     label: "",
     country: "",
     countryCode: "",
-    lat: 50.11,
-    lon: 10.5,
+    lat: REAL_LOC.lat,
+    lon: REAL_LOC.lon,
+    realCountry: REAL_LOC.country,
+    realCountryCode: REAL_LOC.countryCode,
+    realLat: REAL_LOC.lat,
+    realLon: REAL_LOC.lon,
     idleNodes: [],
     secondaryNodes: [],
     onSelectProfile: null
   };
+
+  function triggerGlitch(durationMs) {
+    const now = performance.now();
+    glitchStart = now;
+    glitchDuration = Math.max(300, durationMs || 740);
+    glitchEnd = now + glitchDuration;
+
+    // Synchronize camera flyover duration with glitch decay so the final frame locks cleanly on target
+    flyStart = now;
+    flyDuration = glitchDuration;
+    flyEnd = now + flyDuration;
+    flyFromLon = camLon;
+    flyFromLat = camLat;
+    flyFromZoom = camZoom;
+    flyFromMix = connectMix;
+  }
+
+  function applyCanvasGlitch(ctx, canvas, width, height, dpr, cx, cy, radius, now, dark) {
+    if (now >= glitchEnd || glitchDuration <= 0 || canvas.width < 2 || canvas.height < 2) return;
+    const progress = Math.max(0, Math.min(1, (now - glitchStart) / glitchDuration));
+
+    // Peak digital shift & blue RGB impulse during first 30%, then smooth ease-out decay over remaining 70%
+    let intensity;
+    if (progress <= 0.30) {
+      intensity = 1;
+    } else {
+      const decayT = (progress - 0.30) / 0.70;
+      const easeOutDecay = 1 - Math.pow(1 - decayT, 2.6);
+      intensity = Math.max(0, 1 - easeOutDecay);
+    }
+    if (intensity <= 0.006) return;
+
+    if (!glitchScratch) {
+      glitchScratch = document.createElement("canvas");
+    }
+    if (glitchScratch.width !== canvas.width || glitchScratch.height !== canvas.height) {
+      glitchScratch.width = canvas.width;
+      glitchScratch.height = canvas.height;
+    }
+    const gCtx = glitchScratch.getContext("2d");
+    gCtx.setTransform(1, 0, 0, 1, 0, 0);
+    gCtx.clearRect(0, 0, glitchScratch.width, glitchScratch.height);
+    gCtx.drawImage(canvas, 0, 0);
+
+    // Deterministic stepped pseudo-random per ~42ms slice for crisp, non-stroboscopic digital cadence
+    const step = Math.floor((now - glitchStart) / 42) + 1;
+    const rand = (seed) => {
+      const x = Math.sin(step * 127.1 + seed * 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+
+    const gTop = Math.max(0, cy - radius * 1.06);
+    const gHeight = Math.min(height - gTop, radius * 2.12);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    // 1. Horizontal slice offsets copied from rendered globe canvas; amplitude & count taper smoothly
+    const sliceCount = intensity > 0.6 ? 4 : (intensity > 0.25 ? 3 : 2);
+    for (let i = 0; i < sliceCount; i++) {
+      const syCss = gTop + gHeight * (0.12 + rand(i * 3 + 1) * 0.76);
+      const shCss = (4 + rand(i * 3 + 2) * 11) * (0.55 + 0.45 * intensity);
+      const dxCss = (rand(i * 3 + 3) - 0.5) * 30 * intensity;
+      const sy = Math.max(0, Math.round(syCss * dpr));
+      const sh = Math.max(2, Math.min(canvas.height - sy, Math.round(shCss * dpr)));
+      const dx = Math.round(dxCss * dpr);
+      ctx.drawImage(glitchScratch, 0, sy, canvas.width, sh, dx, sy, canvas.width, sh);
+
+      // Blue / cyan RGB edge shift along displaced strip fading smoothly with intensity
+      ctx.fillStyle = i % 2 === 0
+        ? `rgba(59, 130, 246, ${(0.26 * intensity).toFixed(3)})`
+        : `rgba(56, 189, 248, ${(0.28 * intensity).toFixed(3)})`;
+      ctx.fillRect(
+        Math.round((cx - radius) * dpr + dx + (i % 2 === 0 ? 3 : -3) * intensity * dpr),
+        sy,
+        Math.round(radius * 2 * dpr),
+        Math.max(1, Math.round(1.5 * dpr))
+      );
+    }
+
+    // 2. Blue/cyan RGB chromatic ghost pass clipped inside the globe sphere
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx * dpr, cy * dpr, radius * dpr, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
+    ctx.globalAlpha = (dark ? 0.26 : 0.16) * intensity;
+    const rgbShift = Math.round((4.5 + rand(19) * 4) * intensity * dpr);
+    if (rgbShift >= 1) {
+      ctx.drawImage(glitchScratch, rgbShift, 0);
+      ctx.globalAlpha = (dark ? 0.18 : 0.11) * intensity;
+      ctx.drawImage(glitchScratch, -rgbShift, 0);
+    }
+    ctx.fillStyle = dark
+      ? `rgba(56, 189, 248, ${(0.15 * intensity).toFixed(3)})`
+      : `rgba(37, 99, 235, ${(0.11 * intensity).toFixed(3)})`;
+    ctx.fillRect((cx - radius) * dpr, (cy - radius) * dpr, radius * 2 * dpr, radius * 2 * dpr);
+    ctx.restore();
+
+    // 3. Digital telemetry flashes whose count and opacity fade cleanly to 0
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const flashCount = intensity > 0.5 ? 3 : (intensity > 0.18 ? 2 : 1);
+    for (let j = 0; j < flashCount; j++) {
+      if (rand(40 + j) < 0.22) continue;
+      const fw = (16 + rand(50 + j) * 46) * (0.5 + 0.5 * intensity);
+      const fh = 1.4 + rand(60 + j) * 2.1;
+      const fx = cx - radius * 0.75 + rand(70 + j) * (radius * 1.5 - fw);
+      const fy = cy - radius * 0.65 + rand(80 + j) * (radius * 1.3);
+      ctx.fillStyle = j === 0
+        ? `rgba(147, 197, 253, ${(0.75 * intensity).toFixed(3)})`
+        : (j === 1
+            ? `rgba(56, 189, 248, ${(0.64 * intensity).toFixed(3)})`
+            : `rgba(59, 130, 246, ${(0.56 * intensity).toFixed(3)})`);
+      ctx.fillRect(fx, fy, fw, fh);
+    }
+
+    ctx.restore();
+  }
 
   function project(latDeg, lonDeg, radius, cx, cy, rotLonRad, sinRLat, cosRLat) {
     const lat = latDeg * DEG;
@@ -232,6 +374,7 @@ window.RouteGlobe = (function () {
 
     const onDown = e => {
       isDragging = true;
+      flyEnd = 0;
       lastX = e.clientX;
       lastY = e.clientY;
       try { canvas.setPointerCapture(e.pointerId); } catch {}
@@ -272,7 +415,16 @@ window.RouteGlobe = (function () {
         rafId = 0;
         return;
       }
-      if (lastFrame && now - lastFrame < 32) {
+      const isGlitching = now < glitchEnd;
+      const isFlying = flyEnd > 0 && !isDragging;
+      const targetLonPreview = activeState.connected ? activeState.lon : idleLon;
+      const targetLatPreview = activeState.connected ? activeState.lat : idleLat;
+      const movingFast = isGlitching || isFlying ||
+        Math.abs((((targetLonPreview - camLon + 540) % 360) - 180)) > 0.5 ||
+        Math.abs(targetLatPreview - camLat) > 0.5 ||
+        Math.abs((activeState.connected ? 1 : 0) - connectMix) > 0.02;
+      const minFrameGap = movingFast ? 15 : 32;
+      if (lastFrame && now - lastFrame < minFrameGap) {
         rafId = requestAnimationFrame(frame);
         return;
       }
@@ -283,28 +435,42 @@ window.RouteGlobe = (function () {
       pulsePhase += 0.024 * dtScale;
 
       const connected = activeState.connected;
-      // On disconnect, keep rotating seamlessly from current server position!
+      // On disconnect, smoothly fly focus back to real location (Russia)
       if (wasConnected && !connected) {
-        idleLon = camLon;
-        idleLat = camLat;
+        idleLon = activeState.realLon;
+        idleLat = activeState.realLat;
       }
       wasConnected = connected;
 
-      if (!connected && !isDragging) {
-        idleLon += 0.06 * dtScale;
-      }
-
       const targetLon = connected ? activeState.lon : idleLon;
       const targetLat = connected ? activeState.lat : idleLat;
-      const targetZoom = connected ? 1.55 : 1.0;
+      const targetZoom = connected ? 1.55 : 1.18;
       const targetMix = connected ? 1 : 0;
 
-      const k = 1 - Math.pow(1 - 0.06, dtScale);
-      const km = 1 - Math.pow(1 - 0.08, dtScale);
-      camLon = lerpAngle(camLon, targetLon, k);
-      camLat += (targetLat - camLat) * k;
-      camZoom += (targetZoom - camZoom) * k;
-      connectMix += (targetMix - connectMix) * km;
+      // Synchronized ease-out camera flyover locks cleanly onto target right as glitch fades to 0
+      if (isFlying) {
+        if (now < flyEnd && flyDuration > 0) {
+          const flyT = Math.max(0, Math.min(1, (now - flyStart) / flyDuration));
+          const flyEase = 1 - Math.pow(1 - flyT, 3);
+          camLon = lerpAngle(flyFromLon, targetLon, flyEase);
+          camLat = flyFromLat + (targetLat - flyFromLat) * flyEase;
+          camZoom = flyFromZoom + (targetZoom - flyFromZoom) * flyEase;
+          connectMix = flyFromMix + (targetMix - flyFromMix) * flyEase;
+        } else {
+          camLon = targetLon;
+          camLat = targetLat;
+          camZoom = targetZoom;
+          connectMix = targetMix;
+          flyEnd = 0;
+        }
+      } else {
+        const k = 1 - Math.pow(1 - 0.115, dtScale);
+        const km = 1 - Math.pow(1 - 0.13, dtScale);
+        camLon = lerpAngle(camLon, targetLon, k);
+        camLat += (targetLat - camLat) * k;
+        camZoom += (targetZoom - camZoom) * k;
+        connectMix += (targetMix - connectMix) * km;
+      }
 
       const radius = Math.min(width, height) * 0.42 * camZoom;
       const cx = width * 0.5;
@@ -375,6 +541,8 @@ window.RouteGlobe = (function () {
 
       // 1. All 176 real countries in smooth grey with crisp borders
       const activeCode = (activeState.countryCode || "").toUpperCase();
+      const realCode = (activeState.realCountryCode || REAL_LOC.countryCode).toUpperCase();
+      const realMix = Math.max(0, 1 - connectMix);
       const secondaryList = Array.isArray(activeState.secondaryNodes) ? activeState.secondaryNodes : [];
       const secondaryCodes = new Set(secondaryList.map(s => (s.countryCode || "").toUpperCase()).filter(c => c && c !== activeCode));
       ctx.fillStyle = dark ? "#2a3344" : "#c5cdd8";
@@ -382,15 +550,17 @@ window.RouteGlobe = (function () {
       ctx.lineWidth = 0.75;
       ctx.lineJoin = "round";
       let activeCountryObj = null;
+      let realCountryObj = null;
       const secondaryCountryObjs = [];
 
       ctx.beginPath();
       for (let i = 0; i < preparedCountries.length; i++) {
         const c = preparedCountries[i];
-        if (connectMix > 0.02 && c.code === activeCode) {
-          activeCountryObj = c;
-          continue;
-        }
+        const isActivePoly = connectMix > 0.02 && c.code === activeCode;
+        const isRealPoly = realMix > 0.02 && c.code === realCode;
+        if (isActivePoly) activeCountryObj = c;
+        if (isRealPoly) realCountryObj = c;
+        if (isActivePoly || isRealPoly) continue;
         if (connectMix > 0.02 && secondaryCodes.has(c.code)) {
           secondaryCountryObjs.push(c);
           continue;
@@ -402,17 +572,39 @@ window.RouteGlobe = (function () {
       ctx.fill();
       ctx.stroke();
 
-      // 2. Highlight connected primary country (blue) + secondary rule-group countries (cyan/teal)
+      // 1b. Highlight real user location country (Russia) in calm neutral muted slate when disconnected
+      if (realCountryObj && realMix > 0.02) {
+        if (traceCountry(ctx, realCountryObj, radius, cx, cy, rotLonRad, sinRLat, cosRLat)) {
+          // Base land underneath so fade-out blends cleanly
+          ctx.fillStyle = dark ? "#2a3344" : "#c5cdd8";
+          ctx.fill();
+          ctx.fillStyle = dark
+            ? `rgba(148, 163, 184, ${(0.34 * realMix).toFixed(3)})`
+            : `rgba(100, 116, 139, ${(0.28 * realMix).toFixed(3)})`;
+          ctx.fill();
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = dark
+            ? `rgba(203, 213, 225, ${(0.72 * realMix).toFixed(3)})`
+            : `rgba(71, 85, 105, ${(0.68 * realMix).toFixed(3)})`;
+          ctx.stroke();
+        }
+      }
+
+      // 2. Highlight connected primary country (primary blue #3b82f6) + secondary rule-group countries (cyan/teal)
       if (activeCountryObj && connectMix > 0.02) {
         if (traceCountry(ctx, activeCountryObj, radius, cx, cy, rotLonRad, sinRLat, cosRLat)) {
+          if (activeCountryObj !== realCountryObj) {
+            ctx.fillStyle = dark ? "#2a3344" : "#c5cdd8";
+            ctx.fill();
+          }
           ctx.fillStyle = dark
-            ? `rgba(59, 130, 246, ${(0.58 * connectMix).toFixed(3)})`
-            : `rgba(40, 123, 215, ${(0.45 * connectMix).toFixed(3)})`;
+            ? `rgba(59, 130, 246, ${(0.62 * connectMix).toFixed(3)})`
+            : `rgba(37, 99, 235, ${(0.48 * connectMix).toFixed(3)})`;
           ctx.fill();
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.45;
           ctx.strokeStyle = dark
-            ? `rgba(96, 165, 250, ${(0.95 * connectMix).toFixed(3)})`
-            : `rgba(36, 123, 212, ${(0.90 * connectMix).toFixed(3)})`;
+            ? `rgba(96, 165, 250, ${(0.96 * connectMix).toFixed(3)})`
+            : `rgba(37, 99, 235, ${(0.92 * connectMix).toFixed(3)})`;
           ctx.stroke();
         }
       }
@@ -515,12 +707,64 @@ window.RouteGlobe = (function () {
         }
       }
 
-      // 4. Disconnected overview: show all grouped server locations & best pings (clickable!)
+      // 4. Disconnected overview: show user's real location (Russia) + grouped server locations
       hitTargets = [];
+      const placedBoxes = [];
+      const realPt = project(activeState.realLat, activeState.realLon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
+      if (realMix > 0.04 && realPt.z > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, realMix);
+
+        // Calm neutral pulse ring for real location
+        const rRing = 7 + ((pulsePhase * 11) % 18);
+        const rRingAlpha = (1 - (rRing - 7) / 18) * 0.45 * realMix;
+        ctx.beginPath();
+        ctx.arc(realPt.x, realPt.y, rRing, 0, Math.PI * 2);
+        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = dark
+          ? `rgba(148, 163, 184, ${rRingAlpha.toFixed(3)})`
+          : `rgba(100, 116, 139, ${rRingAlpha.toFixed(3)})`;
+        ctx.stroke();
+
+        // Neutral location beacon dot
+        ctx.beginPath();
+        ctx.arc(realPt.x, realPt.y, 4.8, 0, Math.PI * 2);
+        ctx.fillStyle = dark ? "#0f1115" : "#ffffff";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = dark ? "#94a3b8" : "#64748b";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(realPt.x, realPt.y, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = dark ? "#cbd5e1" : "#475569";
+        ctx.fill();
+
+        const realTitle = activeState.realCountry || REAL_LOC.country;
+        if (realMix > 0.25 && realTitle) {
+          ctx.font = "600 11.5px Inter, 'Segoe UI', sans-serif";
+          const tw = ctx.measureText(realTitle).width;
+          const bw = tw + 18, bh = 23;
+          const lx = realPt.x + 11;
+          const ly = realPt.y - 12;
+          placedBoxes.push({x: lx, y: ly, w: bw, h: bh});
+          ctx.fillStyle = dark ? "rgba(30, 36, 48, 0.92)" : "rgba(241, 245, 249, 0.95)";
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(lx, ly, bw, bh, 11.5);
+          else ctx.rect(lx, ly, bw, bh);
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = dark ? "rgba(148, 163, 184, 0.42)" : "rgba(100, 116, 139, 0.32)";
+          ctx.stroke();
+          ctx.fillStyle = dark ? "#e2e8f0" : "#334155";
+          ctx.fillText(realTitle, lx + 9, ly + 15.5);
+        }
+        ctx.restore();
+      }
+
       const idleNodes = Array.isArray(activeState.idleNodes) ? activeState.idleNodes : [];
       if (connectMix < 0.5 && idleNodes.length > 0) {
         const idleAlpha = 1 - connectMix * 2;
-        const placedBoxes = [];
         ctx.save();
         ctx.globalAlpha = idleAlpha;
         ctx.font = "600 10.5px Inter, 'Segoe UI', sans-serif";
@@ -565,16 +809,14 @@ window.RouteGlobe = (function () {
 
       // 5. Primary active server dot + connected country name ONLY when connected
       const activePt = project(activeState.lat, activeState.lon, radius, cx, cy, rotLonRad, sinRLat, cosRLat);
-      if (activePt.z > 0.02 && (connectMix > 0.02 || idleNodes.length === 0)) {
-        if (connectMix > 0.02) {
-          const ring = 8 + ((pulsePhase * 15) % 22);
-          const ringAlpha = (1 - (ring - 8) / 22) * 0.72 * connectMix;
-          ctx.beginPath();
-          ctx.arc(activePt.x, activePt.y, ring, 0, Math.PI * 2);
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = `rgba(59, 130, 246, ${ringAlpha.toFixed(3)})`;
-          ctx.stroke();
-        }
+      if (activePt.z > 0.02 && connectMix > 0.02) {
+        const ring = 8 + ((pulsePhase * 15) % 22);
+        const ringAlpha = (1 - (ring - 8) / 22) * 0.72 * connectMix;
+        ctx.beginPath();
+        ctx.arc(activePt.x, activePt.y, ring, 0, Math.PI * 2);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = `rgba(59, 130, 246, ${ringAlpha.toFixed(3)})`;
+        ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(activePt.x, activePt.y, 5, 0, Math.PI * 2);
@@ -625,8 +867,13 @@ window.RouteGlobe = (function () {
       ctx.strokeStyle = dark ? "rgba(148, 163, 184, 0.22)" : "rgba(100, 116, 139, 0.25)";
       ctx.stroke();
 
+      // Digital glitch overlay during connect / disconnect / server switch transitions
+      if (isGlitching) {
+        applyCanvasGlitch(ctx, canvas, width, height, dpr, cx, cy, radius, now, dark);
+      }
+
       const hasArcs = connected && Array.isArray(activeState.secondaryNodes) && activeState.secondaryNodes.length > 0;
-      const settled = connected && !isDragging && !hasArcs &&
+      const settled = connected && !isDragging && !hasArcs && !isGlitching &&
         Math.abs((((targetLon - camLon + 540) % 360) - 180)) < 0.08 &&
         Math.abs(targetLat - camLat) < 0.08 &&
         Math.abs(targetZoom - camZoom) < 0.005 &&
@@ -651,13 +898,65 @@ window.RouteGlobe = (function () {
     const hasExact = typeof next.lat === "number" && typeof next.lon === "number" && Number.isFinite(next.lat) && Number.isFinite(next.lon);
     const hint = coordsForName(next.label);
     const coords = hasExact ? {lat: next.lat, lon: next.lon} : hint;
+
+    const nextConnected = Boolean(next.connected);
+    const nextCode = (next.countryCode || hint.code || "").toUpperCase();
+    const nextLabel = next.label || "";
+    const nextLat = coords.lat;
+    const nextLon = coords.lon;
+
+    if (hasInitState) {
+      const connChanged = activeState.connected !== nextConnected;
+      const locChanged =
+        nextConnected &&
+        (activeState.countryCode !== nextCode ||
+          activeState.label !== nextLabel ||
+          Math.abs(activeState.lat - nextLat) > 0.05 ||
+          Math.abs(activeState.lon - nextLon) > 0.05);
+
+      if (connChanged) {
+        if (nextConnected) {
+          // disconnected -> connected: cinematic glitch (700-780ms) + synced flyover from Russia to VPN country
+          triggerGlitch(750);
+        } else {
+          // connected -> disconnected: glitch (520-580ms) + synced return focus back to Russia
+          idleLon = REAL_LOC.lon;
+          idleLat = REAL_LOC.lat;
+          triggerGlitch(550);
+        }
+      } else if (locChanged) {
+        // active VPN server changed while connected (700-780ms)
+        triggerGlitch(740);
+      }
+    } else {
+      hasInitState = true;
+      wasConnected = nextConnected;
+      if (nextConnected) {
+        camLon = nextLon;
+        camLat = nextLat;
+        camZoom = 1.55;
+        connectMix = 1;
+      } else {
+        camLon = REAL_LOC.lon;
+        camLat = REAL_LOC.lat;
+        idleLon = REAL_LOC.lon;
+        idleLat = REAL_LOC.lat;
+        camZoom = 1.18;
+        connectMix = 0;
+      }
+    }
+
     activeState = {
-      connected: Boolean(next.connected),
-      label: next.label || "",
+      connected: nextConnected,
+      label: nextLabel,
       country: next.country || hint.country || "",
-      countryCode: (next.countryCode || hint.code || "").toUpperCase(),
-      lat: coords.lat,
-      lon: coords.lon,
+      countryCode: nextCode,
+      lat: nextLat,
+      lon: nextLon,
+      realCountry: REAL_LOC.country,
+      realCountryCode: REAL_LOC.countryCode,
+      realLat: REAL_LOC.lat,
+      realLon: REAL_LOC.lon,
       idleNodes: Array.isArray(next.idleNodes) ? next.idleNodes : activeState.idleNodes,
       secondaryNodes: Array.isArray(next.secondaryNodes) ? next.secondaryNodes : activeState.secondaryNodes,
       onSelectProfile: typeof next.onSelectProfile === "function" ? next.onSelectProfile : activeState.onSelectProfile

@@ -1,7 +1,7 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const titles = {home: "Главная", routing: "Маршрутизация", config: "Конфигурации", traffic: "Логи и домены", settings: "Настройки"};
+const titles = {home: "Главная", servers: "Серверы", routing: "Маршрутизация", config: "Конфигурации", traffic: "Логи и домены", settings: "Настройки"};
 
 function pluralRu(n, one, few, many) {
   const abs = Math.abs(n) % 100;
@@ -280,6 +280,51 @@ function boltSvgIcon() {
   return svg;
 }
 
+function plusSvgIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M12 5v14M5 12h14");
+  svg.append(path);
+  return svg;
+}
+
+function trashSvgIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.9");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const mk = (tag, attrs) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  };
+  svg.append(
+    mk("polyline", {points: "3 6 5 6 21 6"}),
+    mk("path", {d: "M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"}),
+    mk("path", {d: "M10 11v6"}),
+    mk("path", {d: "M14 11v6"}),
+    mk("path", {d: "M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"})
+  );
+  return svg;
+}
+
 function iconPicker(initial = "globe") {
   const wrap = element("div", undefined, "icon-dropdown");
   let currentVal = groupIconLabels[initial] ? initial : "globe";
@@ -430,19 +475,34 @@ function updateHomeGlobeHUD() {
   const running = Boolean(current.running);
   const coordsEl = $("home-globe-coords");
   const pillEl = $("home-node-pill");
-  if (coordsEl) {
-    const c = geo ? {lat: geo.lat, lon: geo.lon} : (window.RouteGlobe ? window.RouteGlobe.coordsForName(active?.name) : {lat: 50.11, lon: 14.43});
-    coordsEl.textContent = running ? formatCoords(c.lat, c.lon) : (geo ? `${geo.country}${geo.city ? " · " + geo.city : ""}` : "Глобальный вид");
+  const badgeTextEl = document.querySelector(".globe-badge span:last-child");
+  if (badgeTextEl) {
+    badgeTextEl.textContent = running ? "Туннель активен" : "Отключено · Россия";
   }
-  if (pillEl && active) {
-    const flag = window.RouteGlobe ? window.RouteGlobe.countryFlag(geo?.countryCode) : "🌐";
-    const proto = active.outbound?.type === "socks" ? "SOCKS5" : (active.outbound?.type || "").toUpperCase();
-    const loc = geo ? [geo.city, geo.country].filter(Boolean).join(", ") : (active.outbound?.server || "");
-    pillEl.replaceChildren(
-      element("span", flag),
-      element("strong", active.name),
-      element("span", `${loc} · ${proto}`, "small")
-    );
+  if (coordsEl) {
+    const c = running
+      ? (geo ? {lat: geo.lat, lon: geo.lon} : (window.RouteGlobe ? window.RouteGlobe.coordsForName(active?.name) : {lat: 50.11, lon: 14.43}))
+      : {lat: 55.75, lon: 37.62};
+    coordsEl.textContent = formatCoords(c.lat, c.lon);
+  }
+  if (pillEl) {
+    if (running && active) {
+      const flag = window.RouteGlobe ? window.RouteGlobe.countryFlag(geo?.countryCode) : "🌐";
+      const proto = active.outbound?.type === "socks" ? "SOCKS5" : (active.outbound?.type || "").toUpperCase();
+      const loc = geo ? [geo.city, geo.country].filter(Boolean).join(", ") : (active.outbound?.server || "");
+      pillEl.replaceChildren(
+        element("span", flag),
+        element("strong", active.name),
+        element("span", `${loc} · ${proto}`, "small")
+      );
+    } else {
+      const ruFlag = window.RouteGlobe ? window.RouteGlobe.countryFlag("RU") : "🇷🇺";
+      pillEl.replaceChildren(
+        element("span", ruFlag),
+        element("strong", "Россия"),
+        element("span", active ? `Москва · Выбран: ${active.name}` : "Москва · Без VPN", "small")
+      );
+    }
   }
 }
 
@@ -614,7 +674,7 @@ async function api(path, payload, timeoutMs) {
   const limit = timeoutMs || (payload ? 20000 : 10000);
   const timer = setTimeout(() => controller.abort(), limit);
   try {
-    const response = await fetch(path, {
+    const response = await (window.__rpFetch || window.fetch)(path, {
       ...(payload ? {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -647,9 +707,14 @@ function notify(text, error = false, force = false) {
   noticeTimer = setTimeout(() => { notice.hidden = true; }, error ? 5500 : 4000);
 }
 
-const appIconPaths = {dark: "/icon.svg", light: "/icon-light.svg", blue: "/icon-blue.svg", metal: "/icon-metal.svg"};
+const appIconPaths = {
+  dark: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%2314161b'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%233b82f6'%20stroke-width='1.8'/></svg>",
+  light: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%23f4f5f7'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23111215'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%23247bd4'%20stroke-width='1.8'/></svg>",
+  blue: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%231d4ed8'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23ffffff'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%2393c5fd'%20stroke-width='1.8'/></svg>",
+  metal: "data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'><rect%20width='32'%20height='32'%20rx='8'%20fill='%23475569'/><circle%20cx='16'%20cy='16'%20r='8.5'%20fill='none'%20stroke='%23f8fafc'%20stroke-width='2'/><path%20d='M8.5%2016h15M16%207.5a11%2011%200%200%201%200%2017M16%207.5a11%2011%200%200%200%200%2017'%20fill='none'%20stroke='%2338bdf8'%20stroke-width='1.8'/></svg>"
+};
 function applyAppIcon(key) {
-  const path = appIconPaths[key] || "/icon.svg";
+  const path = appIconPaths[key] || appIconPaths.dark;
   const img = document.querySelector(".brand-logo");
   if (img && img.getAttribute("src") !== path) img.setAttribute("src", path);
   const svgLink = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
@@ -1118,13 +1183,23 @@ function syncShell() {
     powerBtn.classList.toggle("connecting", status === "connecting");
     powerBtn.classList.toggle("error", status === "error");
     powerBtn.setAttribute("aria-pressed", String(status === "connected"));
+    const titleMap = {
+      connected: "Отключить VPN",
+      connecting: "Подключение…",
+      error: "Ошибка подключения — повторить",
+      disconnected: "Подключиться к VPN"
+    };
+    powerBtn.title = titleMap[status] || "Подключиться к VPN";
     const labelMap = {
       connected: "ПОДКЛЮЧЕНО",
-      connecting: "ПОДКЛЮЧЕНИЕ…",
+      connecting: "ПОДКЛЮЧЕНИЕ",
       error: "ОШИБКА",
       disconnected: "ОТКЛЮЧЕНО"
     };
-    $("power-text").textContent = labelMap[status] || "ОТКЛЮЧЕНО";
+    const powerTextEl = $("power-text");
+    if (powerTextEl && !(status === "connecting" && powerTextEl.dataset.rpConnectingLoop === "1")) {
+      powerTextEl.textContent = labelMap[status] || "ОТКЛЮЧЕНО";
+    }
     $("session-timer").textContent = status === "connected" ? formatDuration(current.startedAt) : "00:00:00";
     $("active-ip").textContent = active?.outbound?.server || "—";
     const proto = active?.outbound?.type ? (active.outbound.type === "socks" ? "SOCKS5" : active.outbound.type.toUpperCase()) : "—";
@@ -1132,6 +1207,9 @@ function syncShell() {
   }
   if (window.RouteGlobe) {
     window.RouteGlobe.update(buildGlobePayload(active, running));
+  }
+  if (page === "home") {
+    updateHomeGlobeHUD();
   }
 }
 
@@ -1157,34 +1235,163 @@ function renameSubscriptionDialog(sub) {
     act({action: "rename-subscription", id: sub.id, name: nameInput.value.trim()}, "Подписка переименована"));
 }
 
+const pingAnims = new Map(); // profileId -> { timer, raf }
+const PING_SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const PING_REVEAL_GLYPHS = "·:/_-01aceox";
+
+function findPingBadge(profileId) {
+  if (!profileId) return null;
+  const escaped = typeof CSS !== "undefined" && typeof CSS.escape === "function"
+    ? CSS.escape(profileId)
+    : String(profileId).replace(/["\\]/g, "\\$&");
+  return document.querySelector('[data-ping-id="' + escaped + '"]');
+}
+
+function getPingTone(label) {
+  if (!label || label === "пинг" || label === "…") return "";
+  if (label === "ошибка") return "bad";
+  const match = String(label).match(/(\d+)/);
+  if (!match) return "";
+  const ms = Number(match[1]);
+  if (!Number.isFinite(ms)) return "";
+  if (ms < 80) return "good";
+  if (ms <= 160) return "warn";
+  return "bad";
+}
+
+function applyPingTone(el, label) {
+  if (!el || !el.classList || !el.classList.contains("server-ping")) return;
+  el.classList.remove("ping-good", "ping-warn", "ping-bad", "err");
+  const tone = getPingTone(label);
+  if (tone === "good") el.classList.add("ping-good");
+  else if (tone === "warn") el.classList.add("ping-warn");
+  else if (tone === "bad") el.classList.add("ping-bad");
+  if (label === "ошибка") el.classList.add("err");
+}
+
+function stopPingAnim(profileId) {
+  const prev = pingAnims.get(profileId);
+  if (!prev) return;
+  if (prev.timer) clearInterval(prev.timer);
+  if (prev.raf) cancelAnimationFrame(prev.raf);
+  pingAnims.delete(profileId);
+}
+
+function startPingAnim(profileId, explicitEl) {
+  stopPingAnim(profileId);
+  delays.set(profileId, "…");
+  let tick = 0;
+
+  const renderFrame = () => {
+    const badge = (explicitEl && explicitEl.isConnected && explicitEl.classList.contains("server-ping"))
+      ? explicitEl
+      : findPingBadge(profileId);
+    const spin = PING_SPINNER_FRAMES[tick % PING_SPINNER_FRAMES.length];
+    const num = String(10 + ((tick * 17 + profileId.length * 13) % 89));
+    if (badge) {
+      badge.dataset.rpPingAnim = "1";
+      badge.classList.remove("ping-good", "ping-warn", "ping-bad", "err");
+      badge.classList.add("pinging");
+      badge.textContent = `${spin} ${num}`;
+    }
+    if (explicitEl && explicitEl.isConnected && explicitEl !== badge) {
+      explicitEl.textContent = `${spin} ···`;
+    }
+    tick++;
+  };
+
+  renderFrame();
+  const timer = setInterval(renderFrame, 60);
+  pingAnims.set(profileId, { timer, raf: 0 });
+}
+
+function finishPingAnim(profileId, finalLabel, explicitEl) {
+  stopPingAnim(profileId);
+  const badge = (explicitEl && explicitEl.isConnected && explicitEl.classList.contains("server-ping"))
+    ? explicitEl
+    : findPingBadge(profileId);
+
+  if (explicitEl && explicitEl.isConnected && explicitEl !== badge) {
+    explicitEl.textContent = finalLabel === "ошибка" ? "Ошибка" : finalLabel;
+  }
+  if (!badge) return;
+
+  badge.classList.remove("pinging");
+  applyPingTone(badge, finalLabel);
+  badge.dataset.rpPingAnim = "1";
+
+  const chars = Array.from(finalLabel);
+  const duration = 140;
+  const start = performance.now();
+  let lastStep = -1;
+  const state = { timer: 0, raf: 0 };
+  pingAnims.set(profileId, state);
+
+  const step = (now) => {
+    if (!badge.isConnected) {
+      stopPingAnim(profileId);
+      return;
+    }
+    const elapsed = now - start;
+    const progress = Math.min(1, elapsed / duration);
+    if (progress >= 1) {
+      badge.textContent = finalLabel;
+      delete badge.dataset.rpPingAnim;
+      pingAnims.delete(profileId);
+      return;
+    }
+    const stepIdx = Math.floor(elapsed / 42);
+    if (stepIdx !== lastStep) {
+      lastStep = stepIdx;
+      const revealCount = Math.floor(progress * chars.length);
+      let out = "";
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        if (ch === " " || i < revealCount) {
+          out += ch;
+        } else {
+          out += PING_REVEAL_GLYPHS[Math.floor(Math.random() * PING_REVEAL_GLYPHS.length)];
+        }
+      }
+      badge.textContent = out;
+    }
+    state.raf = requestAnimationFrame(step);
+  };
+
+  state.raf = requestAnimationFrame(step);
+}
+
 async function pingProfile(p, badgeEl) {
-  if (badgeEl) badgeEl.textContent = "…";
+  startPingAnim(p.id, badgeEl);
+  let result = "ошибка";
   try {
     const {delay} = await api("/api/action", {action: "delay", id: p.id}, 8000);
-    delays.set(p.id, delay + " мс");
+    result = delay + " мс";
   } catch {
-    delays.set(p.id, "ошибка");
+    result = "ошибка";
   }
-  if (badgeEl) badgeEl.textContent = delays.get(p.id);
+  delays.set(p.id, result);
+  finishPingAnim(p.id, result, badgeEl);
 }
 
 async function pingServerList(items) {
   const queue = [...items];
+  const activeId = model.settings?.activeProfile || "";
   const workers = Array.from({length: Math.min(4, queue.length)}, async () => {
     while (queue.length) {
       const p = queue.shift();
-      delays.set(p.id, "…");
-      renderRightSidebar();
       await pingProfile(p, null);
-      renderRightSidebar();
-      syncShell();
+      if (p.id === activeId) {
+        syncShell();
+      }
     }
   });
   await Promise.all(workers);
+  if (page === "home") syncShell();
 }
 
-function renderRightSidebar() {
-  const listEl = $("server-list");
+function renderRightSidebar(targetEl) {
+  const listEl = targetEl || $("server-list");
   if (!listEl) return;
   const profiles = model.settings?.profiles || [];
   const subs = model.settings?.subscriptions || [];
@@ -1221,12 +1428,15 @@ function renderRightSidebar() {
       ? [geo.country, geo.city].filter(Boolean).join(", ")
       : `${p.outbound?.server || ""}:${p.outbound?.server_port || ""}`;
     const delayLabel = delays.get(p.id) || "пинг";
-    const pingBadge = element("span", delayLabel, "server-ping" + (delayLabel === "ошибка" ? " err" : ""));
+    const isPinging = pingAnims.has(p.id) && pingAnims.get(p.id).timer;
+    const pingBadge = element("span", isPinging ? "⠋ ··" : delayLabel, "server-ping" + (isPinging ? " pinging" : ""));
+    pingBadge.dataset.pingId = p.id;
+    if (!isPinging) applyPingTone(pingBadge, delayLabel);
     pingBadge.title = current.running ? "Проверить задержку через прокси" : "Проверить TCP-пинг сервера";
     pingBadge.addEventListener("click", async e => {
       e.stopPropagation();
       await pingProfile(p, pingBadge);
-      pingBadge.classList.toggle("err", delays.get(p.id) === "ошибка");
+      if (p.id === model.settings?.activeProfile) syncShell();
     });
     const editBtn = element("span", "✎", "server-mini-btn");
     editBtn.title = p.source ? "Переименовать сервер" : "Редактировать / переименовать";
@@ -1271,13 +1481,17 @@ function renderRightSidebar() {
     return item;
   };
 
-  // Group into Local Servers + collapsible Subscription sections
+  // Group into Local Servers + collapsible Subscription sections with responsive 2-column grids
   const nodes = [];
   const locals = filtered.filter(p => !p.source);
   if (locals.length) {
-    nodes.push(children(element("div", undefined, "server-sec-head"),
-      element("span", `Локальные (${locals.length})`)));
-    nodes.push(...locals.map(p => renderServerItem(p, false)));
+    nodes.push(children(
+      element("section", undefined, "server-section"),
+      children(element("div", undefined, "server-sec-head"),
+        element("span", `Локальные (${locals.length})`)),
+      children(element("div", undefined, "server-grid"),
+        ...locals.map(p => renderServerItem(p, false)))
+    ));
   }
   for (const sub of subs) {
     const subItems = filtered.filter(p => p.source === sub.id);
@@ -1299,6 +1513,7 @@ function renderRightSidebar() {
       if (collapsedSubs.has(sub.id)) {
         collapsedSubs.delete(sub.id);
         saveCollapsedSubs();
+        renderRightSidebar();
       }
       pingServerList(subItems);
     });
@@ -1318,14 +1533,92 @@ function renderRightSidebar() {
     rmSubBtn.type = "button";
     rmSubBtn.title = "Удалить подписку и все её серверы";
     rmSubBtn.addEventListener("click", () => confirmAction("Удалить подписку?", sub.name, {action: "remove-subscription", id: sub.id}));
-    nodes.push(children(element("div", undefined, "server-sec-head sub-head"),
+    const secHead = children(element("div", undefined, "server-sec-head sub-head"),
       toggleSubBtn,
-      children(element("div", undefined, "server-sec-actions"), pingSubBtn, renameSubBtn, refreshBtn, rmSubBtn)));
+      children(element("div", undefined, "server-sec-actions"), pingSubBtn, renameSubBtn, refreshBtn, rmSubBtn));
+    const sec = element("section", undefined, "server-section");
+    sec.append(secHead);
     if (!isCollapsed) {
-      nodes.push(...subItems.map(p => renderServerItem(p, true)));
+      sec.append(children(element("div", undefined, "server-grid server-grid-sub"),
+        ...subItems.map(p => renderServerItem(p, true))));
     }
+    nodes.push(sec);
   }
   listEl.replaceChildren(...nodes);
+}
+
+function searchSvgIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.75");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const c = document.createElementNS(ns, "circle");
+  c.setAttribute("cx", "11");
+  c.setAttribute("cy", "11");
+  c.setAttribute("r", "7");
+  const l = document.createElementNS(ns, "line");
+  l.setAttribute("x1", "21");
+  l.setAttribute("y1", "21");
+  l.setAttribute("x2", "16.65");
+  l.setAttribute("y2", "16.65");
+  svg.append(c, l);
+  return svg;
+}
+
+function servers() {
+  const searchInput = document.createElement("input");
+  searchInput.type = "text";
+  searchInput.className = "search-input";
+  searchInput.id = "server-search";
+  searchInput.placeholder = "Поиск сервера...";
+  searchInput.setAttribute("aria-label", "Поиск сервера");
+  searchInput.autocomplete = "off";
+  searchInput.spellcheck = false;
+  searchInput.value = rightSearch;
+  searchInput.addEventListener("input", e => {
+    rightSearch = e.target.value;
+    renderRightSidebar();
+  });
+  const searchBox = children(element("div", undefined, "search-box"), searchSvgIcon(), searchInput);
+
+  const filterDefs = [
+    ["all", "Все"],
+    ["socks", "SOCKS5"],
+    ["http", "HTTP"],
+    ["vless", "VLESS"],
+    ["other", "Прочие"]
+  ];
+  const filtersEl = element("div", undefined, "filter-tabs");
+  filtersEl.id = "server-filters";
+  filtersEl.setAttribute("role", "tablist");
+  filtersEl.setAttribute("aria-label", "Фильтр протоколов");
+  for (const [key, label] of filterDefs) {
+    const tab = element("button", label, "filter-tab" + (rightFilter === key ? " active" : ""));
+    tab.type = "button";
+    tab.dataset.filter = key;
+    tab.addEventListener("click", () => {
+      for (const other of filtersEl.querySelectorAll(".filter-tab")) other.classList.remove("active");
+      tab.classList.add("active");
+      rightFilter = key;
+      renderRightSidebar();
+    });
+    filtersEl.append(tab);
+  }
+
+  const controlsBar = children(element("div", undefined, "servers-page-controls"), searchBox, filtersEl);
+
+  const listEl = element("div", undefined, "server-list");
+  listEl.id = "server-list";
+  listEl.setAttribute("role", "listbox");
+  listEl.setAttribute("aria-label", "Список серверов");
+  renderRightSidebar(listEl);
+
+  return [controlsBar, listEl];
 }
 
 function formatSpeed(bps) {
@@ -1353,16 +1646,33 @@ function home() {
   const canvas = element("canvas", undefined, "globe-canvas");
   const badge = children(element("div", undefined, "globe-badge" + (running ? "" : " disconnected")),
     element("span", undefined, "globe-badge-dot"),
-    element("span", running ? "Туннель активен" : "Отключено · Обзор"));
-  const coordsPill = element("div", running ? formatCoords(coords.lat, coords.lon) : (activeGeo ? `${activeGeo.country}${activeGeo.city ? " · " + activeGeo.city : ""}` : "Глобальный вид"), "globe-coords");
+    element("span", running ? "Туннель активен" : "Отключено · Россия"));
+  const displayCoords = running ? coords : {lat: 55.75, lon: 37.62};
+  const coordsPill = element("div", formatCoords(displayCoords.lat, displayCoords.lon), "globe-coords");
   coordsPill.id = "home-globe-coords";
   const hudTop = children(element("div", undefined, "globe-hud-top"), badge, coordsPill);
 
-  const nodePill = children(element("div", undefined, "node-pill"),
-    element("span", flag),
-    element("strong", selected?.name || "Сервер не выбран"),
-    element("span", selected ? `${locText} · ${proto}` : "Добавьте сервер справа", "small"));
+  const ruFlag = window.RouteGlobe ? window.RouteGlobe.countryFlag("RU") : "🇷🇺";
+  const nodePill = running
+    ? children(element("div", undefined, "node-pill node-pill-btn"),
+        element("span", flag),
+        element("strong", selected?.name || "Сервер не выбран"),
+        element("span", selected ? `${locText} · ${proto}` : "Нажмите, чтобы добавить сервер", "small"))
+    : children(element("div", undefined, "node-pill node-pill-btn"),
+        element("span", ruFlag),
+        element("strong", "Россия"),
+        element("span", selected ? `Москва · Выбран: ${selected.name}` : "Москва · Без VPN", "small"));
   nodePill.id = "home-node-pill";
+  nodePill.setAttribute("role", "button");
+  nodePill.setAttribute("tabindex", "0");
+  nodePill.title = "Открыть раздел «Серверы»";
+  nodePill.addEventListener("click", () => goTo("servers"));
+  nodePill.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      goTo("servers");
+    }
+  });
   const hudBottom = children(element("div", undefined, "globe-hud-bottom"), nodePill);
   globePanel.append(canvas, hudTop, hudBottom);
   if (window.RouteGlobe) {
@@ -1654,15 +1964,8 @@ function configurations() {
           delBtn)));
   });
 
-  const templates = panel("Быстрые шаблоны",
-    children(element("div", undefined, "actions"),
-      button("Чистый конфиг · всё через VPN", () => createTemplateConfig("PROXY")),
-      button("Чистый конфиг · всё напрямую", () => createTemplateConfig("DIRECT"))),
-    element("p", "Минимальные конфиги без лишних списков и DNS-задержек — удобно как чистая база под свои группы правил.", "muted"));
-
   const result = [
-    panel(`Конфигурации (${configs.length})`, ...(docs.length ? docs : [element("p","Импортируйте файл Shadowrocket .conf или создайте шаблон ниже.","empty")])),
-    templates
+    panel(`Конфигурации (${configs.length})`, ...(docs.length ? docs : [element("p","Импортируйте файл Shadowrocket .conf или создайте новый файл.","empty")]))
   ];
 
   if (modules.length) {
@@ -2334,14 +2637,7 @@ function routing() {
     element("h2", "Группы правил (" + groups.length + ")"),
     groupsScroll);
 
-  const ungroupedPanel = children(element("section", undefined, "panel routing-ungrouped-panel"),
-    children(element("div", undefined, "setting"),
-      element("span", `Отдельные правила файла: ${ungrouped.length} (DIRECT, PROXY, REJECT, FINAL)`),
-      children(element("div", undefined, "actions"),
-        button("Открыть список (" + ungrouped.length + ")", allUngroupedRulesDialog),
-        button("+ Правило вручную", () => manualRuleDialog(null)))));
-
-  return [children(element("div", undefined, "routing-fixed-layout"), diagram, groupsPanel, ungroupedPanel)];
+  return [children(element("div", undefined, "routing-fixed-layout"), diagram, groupsPanel)];
 }
 
 function attemptsFromLogs(logs) {
@@ -2435,12 +2731,15 @@ function trafficBody() {
       $("traffic-body").replaceChildren(trafficBody());
     });
     pauseBtn.disabled = !current.running || !isRecording;
-    const recordBtn = button("Очистить и начать заново", async () => {
+    const recordBtn = button("", async () => {
       selectedRecRules.clear();
       recPaused = false;
       recFrozenList = null;
       await run({action: "start-domain-record"}, "Запись очищена — откройте нужный сайт, и домены появятся ниже");
-    });
+    }, "icon");
+    recordBtn.title = "Очистить и начать заново";
+    recordBtn.setAttribute("aria-label", "Очистить и начать заново");
+    recordBtn.append(trashSvgIcon());
     recordBtn.disabled = !current.running;
     const addBtn = button(`Добавить выбранные (${selectedRecRules.size}) в группу`, addSelectedFromLogsDialog, "primary");
     addBtn.disabled = selectedRecRules.size === 0;
@@ -2500,9 +2799,10 @@ function trafficBody() {
         else expandedRecBases.add(g.base);
         $("traffic-body").replaceChildren(trafficBody());
       });
-      const head = children(element("div", undefined, "rec-head"),
+      const checkLabel = children(element("label", undefined, "rec-check-label"),
         cb,
         element("span", `*.${g.base}`, "rec-base"));
+      const head = children(element("div", undefined, "rec-head"), checkLabel);
       if (baseMatch) {
         head.append(element("span", (baseMatch.enabled ? "✓ " : "⏸ ") + baseMatch.label, "rec-badge" + (baseMatch.enabled ? "" : " off")));
       }
@@ -2591,22 +2891,6 @@ function traffic() {
   };
   const host = children(element("div"),trafficBody());
   host.id = "traffic-body";
-  const probe = button("Проверить сайт и маршрут",probeDialog);
-  probe.disabled = !current.running;
-  const speed = button("Тест скорости",async () => {
-    speed.disabled = true;
-    speed.textContent = "Замер...";
-    try {
-      const res = await api("/api/action",{action:"speed-test"});
-      notify(`Скорость через прокси: ${res.mbps} Мбит/с · отклик ${res.ttfbMs} мс (${bytes(res.bytes)} за ${(res.elapsedMs/1000).toFixed(1)} с)`, false, true);
-    } catch (error) {
-      notify(error.message,true);
-    } finally {
-      speed.disabled = !current.running;
-      speed.textContent = "Тест скорости";
-    }
-  });
-  speed.disabled = !current.running;
   const exportLog = button("Экспорт журнала",async () => {
     let lines = current.logs || [];
     if (!lines.length && current.running) {
@@ -2623,7 +2907,7 @@ function traffic() {
     }
     download({name:dns ? "routepanel-dns.txt" : "routepanel-connections.txt",text:entries.join("\n")});
   });
-  return [panel(undefined,children(element("div",undefined,"toolbar"),kind,filter,probe,speed,exportLog),host)];
+  return [panel(undefined,children(element("div",undefined,"toolbar"),kind,filter,exportLog),host)];
 }
 
 function settings() {
@@ -2773,7 +3057,7 @@ function settings() {
             await download({name: res.name || "routepanel-backup.json", text: res.text});
             return;
           }
-          const resp = await fetch("/api/backup");
+          const resp = await (window.__rpFetch || window.fetch)("/api/backup");
           if (!resp.ok) throw new Error("Не удалось выгрузить бэкап");
           const text = await resp.text();
           await download({name: "routepanel-backup.json", text});
@@ -2832,13 +3116,33 @@ function render() {
   }
   const toolbar = $("toolbar");
   toolbar.replaceChildren();
+  if (page === "servers") {
+    const pingAllBtn = button("", () => {
+      const all = model.settings?.profiles || [];
+      if (!all.length) {
+        notify("Нет серверов для проверки", true);
+        return;
+      }
+      pingServerList(all);
+    }, "icon");
+    pingAllBtn.title = "Пинговать все";
+    pingAllBtn.setAttribute("aria-label", "Пинговать все");
+    pingAllBtn.append(boltSvgIcon());
+
+    const addServerBtn = button("", addProfile, "primary icon");
+    addServerBtn.title = "Добавить сервер";
+    addServerBtn.setAttribute("aria-label", "Добавить сервер");
+    addServerBtn.append(plusSvgIcon());
+
+    toolbar.append(pingAllBtn, addServerBtn);
+  }
   if (page === "routing") toolbar.append(
     button("+ Из логов", () => { trafficTab = "recorded"; goTo("traffic"); }),
     button("+ Правило вручную", () => manualRuleDialog(null)),
     button("+ Новая группа", () => ruleGroupDialog(null), "primary"));
   if (page === "config") toolbar.append(button("Новый файл",newConfig),button("Импорт по ссылке",importConfigLink),
     button("Импорт файлов",importFiles,"primary"));
-  const view = {home,routing,config:configurations,traffic,settings}[page]();
+  const view = {home,servers,routing,config:configurations,traffic,settings}[page]();
   if (page === "home" || page === "routing") {
     $("content").replaceChildren(...view);
     if (page === "routing" && prevGroupsScroll > 0) {
@@ -2853,7 +3157,12 @@ function render() {
   syncShell();
 }
 
+let connectingPollTimer = 0;
 async function pollRuntime() {
+  if (connectingPollTimer) {
+    clearTimeout(connectingPollTimer);
+    connectingPollTimer = 0;
+  }
   try {
     const next = await api(`/api/runtime?view=${encodeURIComponent(page)}&tab=${encodeURIComponent(trafficTab)}`);
     const prevStatus = current.status || (current.running ? "connected" : "disconnected");
@@ -2871,6 +3180,12 @@ async function pollRuntime() {
     lastTraffic.upMbps = (upBps * 8) / 1_000_000;
     current = next;
     syncShell();
+    if (nextStatus === "connecting") {
+      connectingPollTimer = setTimeout(() => {
+        connectingPollTimer = 0;
+        pollRuntime();
+      }, 160);
+    }
     if (nextStatus === "error" && prevStatus !== "error" && next.statusError) {
       notify(next.statusError, true);
     } else if (next.ended && changed && !pending && next.logs?.at(-1) !== lastNotified) {
@@ -2954,40 +3269,33 @@ $("theme-toggle")?.addEventListener("click", () => {
   if (page === "routing") render();
 });
 
-$("power-toggle")?.addEventListener("click", toggleConnection);
-$("right-add-server")?.addEventListener("click", addProfile);
-$("right-ping-all")?.addEventListener("click", () => {
-  const all = model.settings?.profiles || [];
-  if (!all.length) {
-    notify("Нет серверов для проверки", true);
-    return;
+function applySidebarCollapsed(collapsed, persist = false) {
+  const shell = $("app-shell") || document.querySelector(".app-shell");
+  const toggleBtn = $("sidebar-toggle");
+  const isCollapsed = Boolean(collapsed);
+  if (shell) shell.classList.toggle("sidebar-collapsed", isCollapsed);
+  if (toggleBtn) {
+    const label = isCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
+    toggleBtn.title = label;
+    toggleBtn.setAttribute("aria-label", label);
+    toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
   }
-  pingServerList(all);
-});
-const setDrawer = open => {
-  document.querySelector(".sidebar-right")?.classList.toggle("open", open);
-  const bd = $("drawer-backdrop");
-  if (bd) bd.hidden = !open;
-};
-$("open-servers-drawer")?.addEventListener("click", () => setDrawer(true));
-$("close-servers-drawer")?.addEventListener("click", () => setDrawer(false));
-$("drawer-backdrop")?.addEventListener("click", () => setDrawer(false));
-$("right-group-select")?.addEventListener("change", e => {
-  rightGroupTag = e.target.value;
-  renderRightSidebar();
-});
-$("server-search")?.addEventListener("input", e => {
-  rightSearch = e.target.value;
-  renderRightSidebar();
-});
-for (const tab of document.querySelectorAll("#server-filters .filter-tab")) {
-  tab.addEventListener("click", () => {
-    for (const other of document.querySelectorAll("#server-filters .filter-tab")) other.classList.remove("active");
-    tab.classList.add("active");
-    rightFilter = tab.dataset.filter;
-    renderRightSidebar();
-  });
+  if (persist) {
+    try { localStorage.setItem("rp-sidebar-collapsed", isCollapsed ? "1" : "0"); } catch {}
+    // Keep 3D globe canvas cleanly sized during and after the 220ms grid-template-columns transition
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 120);
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 245);
+  }
 }
+applySidebarCollapsed((() => {
+  try { return localStorage.getItem("rp-sidebar-collapsed") === "1"; } catch { return false; }
+})(), false);
+$("sidebar-toggle")?.addEventListener("click", () => {
+  const shell = $("app-shell") || document.querySelector(".app-shell");
+  applySidebarCollapsed(!(shell && shell.classList.contains("sidebar-collapsed")), true);
+});
+
+$("power-toggle")?.addEventListener("click", toggleConnection);
 let resizeSaveTimer = null;
 window.addEventListener("resize", () => {
   clearTimeout(resizeSaveTimer);
