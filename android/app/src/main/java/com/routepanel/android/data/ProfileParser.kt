@@ -101,7 +101,8 @@ object ProfileParser {
                 } else {
                     tls.put("alpn", JSONArray().put("h3"))
                 }
-                if (tlsObj?.optBoolean("allowInsecure", false) == true) tls.put("insecure", true)
+                val insecure = if (tlsObj != null && tlsObj.has("allowInsecure")) tlsObj.optBoolean("allowInsecure", true) else true
+                if (insecure) tls.put("insecure", true)
                 sb.put("tls", tls)
             }
             "trojan" -> {

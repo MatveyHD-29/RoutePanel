@@ -611,6 +611,12 @@ func tcpPingProfile(ctx context.Context, p profile) (int, error) {
 	if host == "" || port <= 0 {
 		return 0, errors.New("у сервера не указан адрес или порт")
 	}
+	proto := strings.ToLower(fmt.Sprint(p.Outbound["type"]))
+	if proto == "hysteria2" || proto == "hysteria" || proto == "wireguard" {
+		if ms, err := icmpPingHost(ctx, host); err == nil {
+			return ms, nil
+		}
+	}
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	start := time.Now()
@@ -619,6 +625,40 @@ func tcpPingProfile(ctx context.Context, p profile) (int, error) {
 		return 0, errors.New("сервер не ответил на пинг")
 	}
 	_ = conn.Close()
+	ms := int(time.Since(start).Milliseconds())
+	if ms < 1 {
+		ms = 1
+	}
+	return ms, nil
+}
+
+func icmpPingHost(ctx context.Context, host string) (int, error) {
+	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	cmd := exec.CommandContext(pingCtx, "ping", "-n", "1", "-w", "2500", host)
+	prepareCore(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return 0, err
+	}
+	text := string(out)
+	for _, token := range []string{"time=", "время=", "time<", "время<"} {
+		if idx := strings.Index(strings.ToLower(text), token); idx >= 0 {
+			rest := text[idx+len(token):]
+			var digits strings.Builder
+			for _, r := range rest {
+				if r >= '0' && r <= '9' {
+					digits.WriteRune(r)
+				} else {
+					break
+				}
+			}
+			if n, err := strconv.Atoi(digits.String()); err == nil && n > 0 {
+				return n, nil
+			}
+		}
+	}
 	ms := int(time.Since(start).Milliseconds())
 	if ms < 1 {
 		ms = 1

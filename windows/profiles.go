@@ -676,7 +676,13 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 				tls["alpn"] = alpn
 			}
 		}
-		if ins, _ := tlsObj["allowInsecure"].(bool); ins {
+		insecure := true
+		if rawIns, exists := tlsObj["allowInsecure"]; exists {
+			if b, ok := rawIns.(bool); ok {
+				insecure = b
+			}
+		}
+		if insecure {
 			tls["insecure"] = true
 		}
 		sb["tls"] = tls

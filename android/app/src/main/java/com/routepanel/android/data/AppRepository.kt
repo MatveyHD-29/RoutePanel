@@ -247,6 +247,34 @@ class AppRepository(private val context: Context) {
     suspend fun pingProfile(profile: Profile): String = withContext(Dispatchers.IO) {
         _pings.value = _pings.value + (profile.id to "…")
         val result = runCatching {
+            // 1. If VPN is running, prefer real end-to-end proxy delay via sing-box Clash API (works for UDP/Hysteria2 & TCP)
+            if (com.routepanel.android.vpn.RoutePanelVpnService.runtime.value.connected) {
+                val clashMs = runCatching {
+                    val tag = java.net.URLEncoder.encode("node-${profile.id}", "UTF-8")
+                    val conn = (URL("http://127.0.0.1:9090/proxies/$tag/delay?url=https://www.gstatic.com/generate_204&timeout=4000").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 2000
+                        readTimeout = 4500
+                    }
+                    val code = conn.responseCode
+                    val body = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
+                    conn.disconnect()
+                    if (code in 200..299) JSONObject(body).optInt("delay", 0) else 0
+                }.getOrDefault(0)
+                if (clashMs > 0) return@runCatching "$clashMs мс"
+            }
+
+            // 2. For UDP protocols (Hysteria2 / WireGuard) when disconnected, TCP port is usually closed -> use ICMP reachability
+            val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard")
+            if (isUdpProto) {
+                val start = System.currentTimeMillis()
+                val ok = java.net.InetAddress.getByName(profile.server).isReachable(2500)
+                if (ok) {
+                    val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
+                    return@runCatching "$ms мс"
+                }
+            }
+
+            // 3. Standard TCP connect ping
             val start = System.currentTimeMillis()
             Socket().use { sock ->
                 sock.connect(InetSocketAddress(profile.server, profile.serverPort), 3000)
