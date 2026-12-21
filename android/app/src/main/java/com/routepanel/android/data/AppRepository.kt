@@ -1,6 +1,8 @@
 package com.routepanel.android.data
 
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +15,7 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.security.MessageDigest
 import java.time.Instant
 
 class AppRepository(private val context: Context) {
@@ -180,8 +183,7 @@ class AppRepository(private val context: Context) {
         require(cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) { "Нужна корректная ссылка HTTP/HTTPS" }
         val hostName = runCatching { URL(cleanUrl).host }.getOrDefault("Подписка")
         val sub = Subscription(name = name.trim().ifEmpty { hostName }, url = cleanUrl)
-        val (body, usage) = fetchUrl(cleanUrl)
-        val (parsed, _) = ProfileParser.parseMany(body)
+        val (parsed, usage) = fetchSubscriptionProfiles(cleanUrl)
         if (parsed.isEmpty()) error("В подписке не найдено поддерживаемых серверов")
         val stamped = sub.copy(updated = Instant.now().toString(), usage = usage)
         val tagged = parsed.map { it.copy(source = stamped.id, originalName = it.name) }
@@ -198,8 +200,7 @@ class AppRepository(private val context: Context) {
 
     suspend fun refreshSubscription(subId: String): Pair<String, Int> = withContext(Dispatchers.IO) {
         val sub = _state.value.subscriptions.find { it.id == subId } ?: error("Подписка не найдена")
-        val (body, usage) = fetchUrl(sub.url)
-        val (parsed, _) = ProfileParser.parseMany(body)
+        val (parsed, usage) = fetchSubscriptionProfiles(sub.url)
         if (parsed.isEmpty()) error("В подписке не найдено поддерживаемых серверов")
 
         update { s ->
@@ -368,20 +369,91 @@ class AppRepository(private val context: Context) {
         return "Импортировано серверов: $added"
     }
 
-    private fun fetchUrl(urlStr: String): Pair<String, String> {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10000
-            readTimeout = 15000
-            setRequestProperty("User-Agent", "Shadowrocket/2100 RoutePanel-Android/1.0")
+    private fun deviceHwid(): String {
+        val hwidFile = File(context.filesDir, "device-hwid.txt")
+        if (hwidFile.exists()) {
+            val saved = runCatching { hwidFile.readText().trim() }.getOrDefault("")
+            if (saved.length >= 16) return saved
         }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            error("Сервер подписки вернул HTTP $code")
+        val androidId = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        val seed = if (androidId.isNotBlank()) "routepanel-$androidId" else java.util.UUID.randomUUID().toString()
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(32)
+        runCatching { hwidFile.writeText(hash) }
+        return hash
+    }
+
+    private fun isDummySubscription(profiles: List<Profile>): Boolean {
+        if (profiles.isEmpty()) return true
+        return profiles.all { p ->
+            p.server == "0.0.0.0" ||
+                p.server == "127.0.0.1" ||
+                p.name.contains("not supported", ignoreCase = true) ||
+                p.name.contains("Обновите подписку", ignoreCase = true)
         }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val usage = conn.getHeaderField("Subscription-Userinfo") ?: ""
-        conn.disconnect()
-        return body to usage
+    }
+
+    private fun fetchSubscriptionProfiles(urlStr: String): Pair<List<Profile>, String> {
+        val agents = listOf("HiddifyNext/2.5.7", "v2rayNG/1.9.16", "Happ/2.5.0", "Shadowrocket/2100")
+        var fallback: Pair<List<Profile>, String>? = null
+        var lastError: Throwable? = null
+        for (ua in agents) {
+            try {
+                val (body, usage) = fetchUrl(urlStr, ua)
+                val (parsed, _) = ProfileParser.parseMany(body)
+                if (parsed.isNotEmpty()) {
+                    if (!isDummySubscription(parsed)) {
+                        return parsed to usage
+                    }
+                    if (fallback == null) fallback = parsed to usage
+                }
+            } catch (e: Throwable) {
+                lastError = e
+            }
+        }
+        fallback?.let { return it }
+        throw lastError ?: IllegalStateException("В подписке не найдено поддерживаемых серверов")
+    }
+
+    private fun fetchUrl(urlStr: String, userAgent: String = "HiddifyNext/2.5.7"): Pair<String, String> {
+        val hwid = deviceHwid()
+        val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android" }
+        val osVer = Build.VERSION.RELEASE?.ifBlank { "14" } ?: "14"
+        var current = urlStr
+        for (redirect in 0..4) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 10000
+                readTimeout = 15000
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("x-hwid", hwid)
+                setRequestProperty("x-device-os", "Android")
+                setRequestProperty("x-ver-os", osVer)
+                setRequestProperty("x-device-model", model)
+                setRequestProperty("Accept", "*/*")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) error("Пустой редирект от сервера подписки")
+                current = URL(URL(current), loc).toString()
+                continue
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                error("Сервер подписки вернул HTTP $code")
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val usage = conn.getHeaderField("Subscription-Userinfo") ?: ""
+            conn.disconnect()
+            return body to usage
+        }
+        error("Слишком много перенаправлений от сервера подписки")
     }
 
     private fun load(): AppState {

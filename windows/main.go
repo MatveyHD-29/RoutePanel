@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
@@ -649,6 +650,13 @@ var safeFetchTransport = &http.Transport{
 	},
 }
 
+func deviceHWID() string {
+	host, _ := os.Hostname()
+	user := os.Getenv("USERNAME")
+	sum := sha256.Sum256([]byte("routepanel-win-" + host + "-" + user))
+	return hex.EncodeToString(sum[:16])
+}
+
 func fetch(ctx context.Context, address string) ([]byte, http.Header, error) {
 	parsed, err := safeRemoteURL(address)
 	if err != nil {
@@ -658,7 +666,11 @@ func fetch(ctx context.Context, address string) ([]byte, http.Header, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("некорректная ссылка")
 	}
-	req.Header.Set("User-Agent", "RoutePanel/0.1")
+	req.Header.Set("User-Agent", "HiddifyNext/2.5.7")
+	req.Header.Set("x-hwid", deviceHWID())
+	req.Header.Set("x-device-os", "Windows")
+	req.Header.Set("x-ver-os", "11")
+	req.Header.Set("x-device-model", "PC")
 	client := &http.Client{
 		Timeout:   20 * time.Second,
 		Transport: safeFetchTransport,

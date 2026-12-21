@@ -23,7 +23,7 @@ object ProfileParser {
 
     private fun maybeDecodeBase64(input: String): String {
         if (input.contains("://")) return input
-        val compact = input.replace("\\s+".toRegex(), "")
+        val compact = input.replace("\\s+".toRegex(), "").replace('-', '+').replace('_', '/')
         if (compact.length < 16) return input
         return runCatching {
             val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
