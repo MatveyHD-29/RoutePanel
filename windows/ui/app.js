@@ -3317,6 +3317,9 @@ function applyTheme(theme, persist = false) {
   const btn = $("theme-toggle");
   if (btn) btn.replaceChildren(themeSvgIcon(isDark));
   try { localStorage.setItem("rp-theme", next); } catch {}
+  if (window.RouteGlobe && typeof window.RouteGlobe.redraw === "function") {
+    window.RouteGlobe.redraw();
+  }
   if (persist) {
     api("/api/action", {action: "theme", value: next}).catch(() => {});
   }
