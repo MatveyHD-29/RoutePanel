@@ -123,10 +123,22 @@ type statusIconSet struct {
 	icons map[string]iconPair
 }
 
-func loadStatusIconSet() *statusIconSet {
-	raw, err := embedded.ReadFile("ui/icon-256.png")
+func loadStatusIconSet(style string) *statusIconSet {
+	assetPath := "ui/icon-256.png"
+	switch style {
+	case "light":
+		assetPath = "ui/icon-light-256.png"
+	case "blue":
+		assetPath = "ui/icon-blue-256.png"
+	case "metal":
+		assetPath = "ui/icon-metal-256.png"
+	}
+	raw, err := embedded.ReadFile(assetPath)
 	if err != nil {
-		return nil
+		raw, err = embedded.ReadFile("ui/icon-256.png")
+		if err != nil {
+			return nil
+		}
 	}
 	src, err := png.Decode(bytes.NewReader(raw))
 	if err != nil {

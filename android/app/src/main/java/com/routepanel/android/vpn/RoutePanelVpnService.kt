@@ -260,8 +260,8 @@ class RoutePanelVpnService : VpnService() {
                 val pb = ProcessBuilder(sbBin.absolutePath, "run", "-c", configFile.absolutePath)
                     .directory(filesDir)
                     .redirectErrorStream(true)
-                pb.environment()["GOGC"] = "25"
-                pb.environment()["GOMEMLIMIT"] = "40MiB"
+                pb.environment()["GOGC"] = "50"
+                pb.environment()["GOMEMLIMIT"] = "96MiB"
                 val proc = pb.start()
                 coreProcess = proc
 
@@ -306,12 +306,10 @@ class RoutePanelVpnService : VpnService() {
                 }
 
                 val builder = Builder()
-                    .setSession("RoutePanel")
-                    .setMtu(9000)
+                    .setSession("Rift")
+                    .setMtu(1400)
                     .addAddress("10.10.10.2", 30)
                     .addRoute("0.0.0.0", 0)
-                    .addAddress("fdfe:dcba:9876::1", 126)
-                    .addRoute("::", 0)
                     .addDnsServer("1.1.1.1")
                     .addDnsServer("8.8.8.8")
 
@@ -335,12 +333,17 @@ class RoutePanelVpnService : VpnService() {
 
                 val tun = builder.establish() ?: error("Не удалось создать VPN-интерфейс")
                 tunInterface = tun
+                runCatching {
+                    val cm = getSystemService(ConnectivityManager::class.java)
+                    val curNet = cm?.activeNetwork
+                    setUnderlyingNetworks(if (curNet != null) arrayOf(curNet) else null)
+                }
 
                 val tproxyConf = File(filesDir, "tproxy.yml")
                 tproxyConf.writeText(
                     """
                     tunnel:
-                      mtu: 9000
+                      mtu: 1400
                     socks5:
                       port: $proxyPort
                       address: 127.0.0.1
@@ -426,6 +429,7 @@ class RoutePanelVpnService : VpnService() {
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 var shouldReconnect = false
+                var nextUnderlying: Network? = null
                 synchronized(networkLock) {
                     availableUnderlyingNetworks.add(network)
                     val prev = activeUnderlyingNetwork
@@ -434,22 +438,26 @@ class RoutePanelVpnService : VpnService() {
                         prev == null && !underlyingNetworkLost -> {
                             // Initial discovery of the current underlying network after VPN start.
                             activeUnderlyingNetwork = network
+                            nextUnderlying = network
                         }
                         prev == null && underlyingNetworkLost -> {
                             // Connectivity returned after the active underlying network was lost.
                             activeUnderlyingNetwork = network
                             underlyingNetworkLost = false
+                            nextUnderlying = network
                             shouldReconnect = true
                         }
                         prev == network -> {
                             underlyingNetworkLost = false
                             netReconnectJob?.cancel()
+                            nextUnderlying = network
                         }
                         inGraceWindow -> {
                             // Initial burst of multiple networks (e.g. Wi-Fi + standby Cellular):
                             // prefer higher-priority transport without triggering a reconnect.
                             if (networkPriority(cm, network) > networkPriority(cm, prev!!)) {
                                 activeUnderlyingNetwork = network
+                                nextUnderlying = network
                             }
                         }
                         else -> {
@@ -459,10 +467,14 @@ class RoutePanelVpnService : VpnService() {
                             if (!prevStillUp || networkPriority(cm, network) > networkPriority(cm, prev!!)) {
                                 activeUnderlyingNetwork = network
                                 underlyingNetworkLost = false
+                                nextUnderlying = network
                                 shouldReconnect = true
                             }
                         }
                     }
+                }
+                if (nextUnderlying != null) {
+                    runCatching { setUnderlyingNetworks(arrayOf(nextUnderlying)) }
                 }
                 if (shouldReconnect && _runtime.value.connected) {
                     scheduleNetworkReconnect()
@@ -471,6 +483,8 @@ class RoutePanelVpnService : VpnService() {
 
             override fun onLost(network: Network) {
                 var shouldReconnect = false
+                var updateUnderlying = false
+                var replacementNet: Network? = null
                 synchronized(networkLock) {
                     availableUnderlyingNetworks.remove(network)
                     if (activeUnderlyingNetwork == network) {
@@ -478,12 +492,20 @@ class RoutePanelVpnService : VpnService() {
                         if (replacement != null) {
                             activeUnderlyingNetwork = replacement
                             underlyingNetworkLost = false
+                            replacementNet = replacement
+                            updateUnderlying = true
                             shouldReconnect = true
                         } else {
                             activeUnderlyingNetwork = null
                             underlyingNetworkLost = true
+                            updateUnderlying = true
                             netReconnectJob?.cancel()
                         }
+                    }
+                }
+                if (updateUnderlying) {
+                    runCatching {
+                        setUnderlyingNetworks(if (replacementNet != null) arrayOf(replacementNet) else null)
                     }
                 }
                 if (shouldReconnect && _runtime.value.connected) {

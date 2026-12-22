@@ -1,31 +1,24 @@
 package com.routepanel.android.ui
 
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,25 +36,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,18 +57,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.graphics.drawable.toBitmap
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.routepanel.android.data.*
 import com.routepanel.android.vpn.RoutePanelVpnService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.hypot
+import kotlin.math.abs
 
 private val LocalTopBarPadding = compositionLocalOf { 0.dp }
 private val LocalBottomBarPadding = compositionLocalOf { 0.dp }
@@ -234,441 +214,332 @@ fun RoutePanelApp(
     }
 
     RoutePanelTheme(darkTheme = p.isDark) {
-        var rootTopY by remember { mutableFloatStateOf(0f) }
-        var powerBtnCenterYInRoot by remember { mutableFloatStateOf(-1f) }
-        val globeController = remember { GlobeController() }
-        val density = LocalDensity.current
+        val dockHaptic = LocalHapticFeedback.current
+        val navItems = listOf(
+            Triple("Главная", "Главная", 0),
+            Triple("Серверы", "Серверы", 1),
+            Triple("Правила", "Правила", 2),
+            Triple("Логи", "Логи", 3),
+            Triple("Конфиг", "Конфигурация", 4),
+            Triple("Настр.", "Настройки", 5)
+        )
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
                 .background(p.page)
-                .onGloballyPositioned { rootTopY = it.positionInRoot().y }
         ) {
-        val isWide = maxWidth >= 600.dp
-        val isHomeTab = tab == 0
-        var topBarHeight by remember { mutableStateOf(64.dp) }
-        var bottomBarHeight by remember { mutableStateOf(if (isWide) 0.dp else 96.dp) }
-        val navItems = listOf(
-            Pair("Главная", 0),
-            Pair("Серверы", 1),
-            Pair("Правила", 2),
-            Pair("Логи", 3),
-            Pair("Настройки", 4)
-        )
-        val pageBgColor = p.page
-        val bgBackdrop = rememberLayerBackdrop {
-            drawRect(pageBgColor)
-            drawContent()
-        }
-        val contentBackdrop = rememberLayerBackdrop {
-            drawRect(pageBgColor)
-            drawContent()
-        }
-
-        // Captures Layer 1 (Globe) + Layer 2 (Scrolling Tab Content) as live backdrop for Layer 3 floating bars
-        Box(Modifier.fillMaxSize().layerBackdrop(contentBackdrop)) {
-            // LAYER 1 (Background): Shared animated globe layer captured into bgBackdrop for Layer 2 controls
-            SharedGlobeBackdrop(
-                p = p,
-                state = state,
-                runtime = runtime,
-                geoMap = geoMap,
-                pings = pings,
-                isHomeTab = isHomeTab,
-                isWide = isWide,
-                horizonFromBottom = if (isWide) null else 179.dp + bottomBarHeight,
-                exactHorizonYInRootPx = if (!isWide && powerBtnCenterYInRoot > 0f) (powerBtnCenterYInRoot - rootTopY) else null,
-                topSafeInsetDp = topBarHeight + 14.dp,
-                controller = globeController,
-                repository = repository,
-                modifier = Modifier.fillMaxSize().layerBackdrop(bgBackdrop)
-            )
-
-            // LAYER 2 (Tab Content): Edge-to-edge scrollable screens with real live bgBackdrop
-            CompositionLocalProvider(
-                LocalTopBarPadding provides topBarHeight,
-                LocalBottomBarPadding provides if (isWide) 0.dp else bottomBarHeight,
-                LocalGlassBackdrop provides bgBackdrop
-            ) {
-                Row(Modifier.fillMaxSize()) {
-                if (isWide) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(top = topBarHeight)
-                            .navigationBarsPadding()
-                            .padding(start = 12.dp, top = 8.dp, bottom = 12.dp)
-                    ) {
-                        RpGlassPill(
-                            p = p,
-                            shape = RoundedCornerShape(26.dp),
-                            color = p.glassDockBg,
-                            borderColor = p.glassBorder,
-                            modifier = Modifier.width(78.dp).fillMaxHeight()
-                        ) {
-                            Column(
-                                Modifier.fillMaxSize().padding(vertical = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                navItems.forEach { (label, idx) ->
-                                    val active = tab == idx
-                                    val tint = if (active) p.navActiveInk else p.muted
-                                    Column(
-                                        modifier = Modifier
-                                            .width(64.dp)
-                                            .clip(RoundedCornerShape(RiftRadius.Card))
-                                            .background(if (active) p.navActiveBg else Color.Transparent)
-                                            .border(
-                                                if (active) 1.dp else 0.dp,
-                                                if (active) p.navActiveBorder else Color.Transparent,
-                                                RoundedCornerShape(RiftRadius.Card)
-                                            )
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = { tab = idx }
-                                            )
-                                            .padding(vertical = 7.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        RiftNavIcon(idx = idx, tint = tint, size = 21.dp)
-                                        Text(
-                                            label,
-                                            fontSize = 10.sp,
-                                            maxLines = 1,
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = tint
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                    val pageMod = if (isWide && tab != 0) Modifier.widthIn(max = 780.dp).fillMaxSize() else Modifier.fillMaxSize()
-                    Box(pageMod) {
-                        when (tab) {
-                            0 -> HomeScreen(
-                                p = p,
-                                state = state,
-                                runtime = runtime,
-                                geoMap = geoMap,
-                                pings = pings,
-                                isWide = isWide,
-                                repository = repository,
-                                globeController = globeController,
-                                onPowerButtonCenterY = { powerBtnCenterYInRoot = it },
-                                onToggleConnect = {
-                                    if (runtime.connected || runtime.connecting) {
-                                        onRequestDisconnect()
-                                    } else if (state.profiles.isEmpty() && state.mode != "direct") {
-                                        scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
-                                    } else {
-                                        onRequestConnect()
-                                    }
-                                },
-                                onSelectMode = { m ->
-                                    val changed = state.mode != m
-                                    repository.update { it.copy(mode = m) }
-                                    if (changed && runtime.connected) onRequestConnect()
-                                },
-                                onOpenServers = { tab = 1 }
-                            )
-                    1 -> ServersScreen(
-                        p = p,
-                        state = state,
-                        pings = pings,
-                        repository = repository,
-                        onSelectProfile = { prof ->
-                            val prev = state.profiles.find { it.id == state.activeProfileId }
-                            repository.update { it.copy(activeProfileId = prof.id) }
-                            if (runtime.connected) {
-                                if (prev?.type.equals("http", true) || prof.type.equals("http", true)) {
-                                    onRequestConnect()
-                                } else {
-                                    onSwitchLiveProxy("node-${prof.id}")
-                                }
-                            }
-                        },
-                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                    )
-                    2 -> RoutingScreen(
-                        p = p,
-                        state = state,
-                        subTab = routingSubTab,
-                        onSubTabChange = { routingSubTab = it },
-                        repository = repository,
-                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                    )
-                    3 -> LogsScreen(
-                        p = p,
-                        state = state,
-                        runtime = runtime,
-                        subTab = logsSubTab,
-                        onSubTabChange = { logsSubTab = it },
-                        repository = repository,
-                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                    )
-                    4 -> SettingsScreen(
-                        p = p,
-                        state = state,
-                        availableUpdate = availableUpdate,
-                        onUpdateInfo = { availableUpdate = it },
-                        repository = repository,
-                        onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
-                        onExportFull = { exportFileLauncher.launch("rift-backup.json") },
-                        onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
-                        onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
-                        onChangeLauncherIcon = onChangeLauncherIcon,
-                        onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
-                    )
-                        }
-                    }
-                    }
-                }
-            }
-        }
-
-        // LAYER 3 (Overlays): Floating top RoutePanel capsule & LiquidBottomTabs-style BottomBar refracting live contentBackdrop
-        CompositionLocalProvider(LocalGlassBackdrop provides contentBackdrop) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .onGloballyPositioned { coords ->
-                    topBarHeight = with(density) { coords.size.height.toDp() }
-                }
-                .statusBarsPadding()
-                .padding(top = 8.dp, bottom = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            RpGlassPill(
-                p = p,
-                color = p.glassBg,
-                borderColor = p.glassBorder
-            ) {
+            val isWide = maxWidth >= 600.dp
+            Column(Modifier.fillMaxSize()) {
+                // Flat matte Rift top header bar (1dp bottom divider, zero blur/glass)
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(p.page)
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    RoutePanelLogo(style = state.appIcon, size = 24.dp)
-                    Text(
-                        "Rift",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = p.ink,
-                        letterSpacing = (-0.3).sp
-                    )
-                }
-            }
-        }
-
-        if (!isWide) {
-            val dockHaptic = LocalHapticFeedback.current
-            val inPreviewDock = LocalInspectionMode.current
-            // Soft bottom edge scrim behind floating BottomBar so white buttons stay dark while glass remains crystal-clear
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(bottomBarHeight + 28.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.45f to p.page.copy(alpha = if (p.isDark) 0.55f else 0.40f),
-                            1.0f to p.page.copy(alpha = if (p.isDark) 0.88f else 0.72f)
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        bottomBarHeight = with(density) { coords.size.height.toDp() }
-                    }
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                RpGlassPill(
-                    p = p,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(30.dp),
-                    color = p.glassDockBg,
-                    borderColor = p.glassBorder,
-                    blurRadius = 8.dp,
-                    scrimAlpha = 0.22f
-                ) {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val tabWidth = maxWidth / navItems.size
-                        val indicatorX by animateDpAsState(
-                            targetValue = tabWidth * tab,
-                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                            label = "dock_tab_indicator"
+                        RoutePanelLogo(style = state.appIcon, size = 28.dp)
+                        Text(
+                            text = navItems.getOrNull(tab)?.second ?: "Rift",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = p.ink,
+                            letterSpacing = (-0.3).sp
                         )
-                        val dropletShape = RoundedCornerShape(24.dp)
-                        val dropletMod = if (!inPreviewDock && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            Modifier
-                                .offset(x = indicatorX)
-                                .width(tabWidth)
-                                .height(50.dp)
-                                .drawBackdrop(
-                                    backdrop = contentBackdrop,
-                                    shape = { dropletShape },
-                                    highlight = { Highlight.Default },
-                                    effects = {
-                                        vibrancy()
-                                        blur(2.dp.toPx())
-                                        lens(
-                                            refractionHeight = 12.dp.toPx(),
-                                            refractionAmount = 24.dp.toPx(),
-                                            depthEffect = true,
-                                            chromaticAberration = true
-                                        )
-                                    },
-                                    onDrawSurface = {
-                                        drawRect(
-                                            if (p.isDark) Color(0xFF4F94FF).copy(alpha = 0.18f)
-                                            else Color(0xFF2563EB).copy(alpha = 0.14f)
-                                        )
-                                    }
-                                )
-                        } else {
-                            Modifier
-                                .offset(x = indicatorX)
-                                .width(tabWidth)
-                                .height(50.dp)
-                                .clip(dropletShape)
-                                .background(
-                                    if (p.isDark) Color(0xFF4F94FF).copy(alpha = 0.16f)
-                                    else Color(0xFF2563EB).copy(alpha = 0.12f)
-                                )
-                                .border(
-                                    0.8.dp,
-                                    Brush.verticalGradient(
-                                        0.0f to Color.White.copy(alpha = if (p.isDark) 0.35f else 0.75f),
-                                        1.0f to Color(0xFF60A5FA).copy(alpha = 0.20f)
-                                    ),
-                                    dropletShape
-                                )
+                    }
+                    Surface(
+                        onClick = {
+                            repository.update { it.copy(theme = if (p.isDark) "light" else "dark") }
+                        },
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        color = p.card,
+                        border = BorderStroke(1.dp, p.line)
+                    ) {
+                        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (p.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                contentDescription = "Переключить тему",
+                                modifier = Modifier.size(18.dp),
+                                tint = p.secondary
+                            )
                         }
-                        // LiquidBottomTabs sliding liquid glass droplet behind active tab
-                        Box(dropletMod)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    }
+                }
+                HorizontalDivider(color = p.lineSubtle, thickness = 1.dp)
+
+                // Main content + optional left vertical rail on wide screens
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    if (isWide) {
+                        Column(
+                            modifier = Modifier
+                                .width(72.dp)
+                                .fillMaxHeight()
+                                .background(p.page)
+                                .navigationBarsPadding()
+                                .padding(vertical = 12.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            navItems.forEach { (label, idx) ->
+                            navItems.forEach { (shortLabel, _, idx) ->
                                 val active = tab == idx
-                                val tint = if (active) p.navActiveInk else if (p.isDark) Color(0xFFD1D5DB) else p.muted
+                                val tint = if (active) p.navActiveInk else p.muted
                                 Column(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(24.dp))
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(RiftRadius.Control))
+                                        .background(if (active) p.navActiveBg else Color.Transparent)
+                                        .border(
+                                            if (active) 1.dp else 0.dp,
+                                            if (active) p.navActiveBorder else Color.Transparent,
+                                            RoundedCornerShape(RiftRadius.Control)
+                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                            onClick = {
-                                                if (tab != idx) {
-                                                    dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    tab = idx
-                                                }
-                                            }
-                                        ),
+                                            onClick = { tab = idx }
+                                        )
+                                        .padding(vertical = 8.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    RiftNavIcon(idx = idx, tint = tint, size = 21.dp)
+                                    RiftNavIcon(idx = idx, tint = tint, size = 20.dp)
                                     Text(
-                                        label,
-                                        fontSize = 10.sp,
+                                        shortLabel,
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = tint,
-                                        maxLines = 1
+                                        color = tint
                                     )
                                 }
                             }
                         }
+                        VerticalDivider(color = p.lineSubtle, thickness = 1.dp)
+                    }
+
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        val pageMod = if (isWide && tab != 0) Modifier.widthIn(max = 820.dp).fillMaxSize() else Modifier.fillMaxSize()
+                        Box(pageMod) {
+                            when (tab) {
+                                0 -> HomeScreen(
+                                    p = p,
+                                    state = state,
+                                    runtime = runtime,
+                                    geoMap = geoMap,
+                                    pings = pings,
+                                    isWide = isWide,
+                                    repository = repository,
+                                    onToggleConnect = {
+                                        if (runtime.connected || runtime.connecting) {
+                                            onRequestDisconnect()
+                                        } else if (state.profiles.isEmpty() && state.mode != "direct") {
+                                            scope.launch { snackbar.showSnackbar("Сначала добавьте сервер, подписку или сделайте «Импорт»") }
+                                        } else {
+                                            onRequestConnect()
+                                        }
+                                    },
+                                    onSelectMode = { m ->
+                                        val changed = state.mode != m
+                                        repository.update { it.copy(mode = m) }
+                                        if (changed && runtime.connected) onRequestConnect()
+                                    },
+                                    onOpenServers = { tab = 1 }
+                                )
+                                1 -> ServersScreen(
+                                    p = p,
+                                    state = state,
+                                    pings = pings,
+                                    repository = repository,
+                                    onSelectProfile = { prof ->
+                                        val prev = state.profiles.find { it.id == state.activeProfileId }
+                                        repository.update { it.copy(activeProfileId = prof.id) }
+                                        if (runtime.connected) {
+                                            if (prev?.type.equals("http", true) || prof.type.equals("http", true)) {
+                                                onRequestConnect()
+                                            } else {
+                                                onSwitchLiveProxy("node-${prof.id}")
+                                            }
+                                        }
+                                    },
+                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                                )
+                                2 -> RoutingScreen(
+                                    p = p,
+                                    state = state,
+                                    subTab = routingSubTab,
+                                    onSubTabChange = { routingSubTab = it },
+                                    repository = repository,
+                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                                )
+                                3 -> LogsScreen(
+                                    p = p,
+                                    state = state,
+                                    runtime = runtime,
+                                    subTab = logsSubTab,
+                                    onSubTabChange = { logsSubTab = it },
+                                    repository = repository,
+                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                                )
+                                4 -> ConfigsScreen(
+                                    p = p,
+                                    state = state,
+                                    repository = repository,
+                                    onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
+                                    onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
+                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                                )
+                                5 -> SettingsScreen(
+                                    p = p,
+                                    state = state,
+                                    availableUpdate = availableUpdate,
+                                    onUpdateInfo = { availableUpdate = it },
+                                    repository = repository,
+                                    onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
+                                    onExportFull = { exportFileLauncher.launch("rift-backup.json") },
+                                    onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
+                                    onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
+                                    onChangeLauncherIcon = onChangeLauncherIcon,
+                                    onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Flat matte Rift bottom navigation bar on phones (1dp top divider, zero blur/glass)
+                if (!isWide) {
+                    HorizontalDivider(color = p.lineSubtle, thickness = 1.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.page)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        navItems.forEach { (shortLabel, _, idx) ->
+                            val active = tab == idx
+                            val tint = if (active) p.navActiveInk else p.muted
+                            val itemShape = RoundedCornerShape(RiftRadius.Control)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(itemShape)
+                                    .background(if (active) p.navActiveBg else Color.Transparent)
+                                    .border(
+                                        if (active) 1.dp else 0.dp,
+                                        if (active) p.navActiveBorder else Color.Transparent,
+                                        itemShape
+                                    )
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            if (tab != idx) {
+                                                dockHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                tab = idx
+                                            }
+                                        }
+                                    )
+                                    .padding(vertical = 7.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                RiftNavIcon(idx = idx, tint = tint, size = 19.dp)
+                                Text(
+                                    shortLabel,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = tint,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
-        }
-        // Top-center floating pill toast (matches Windows v2.0+)
-        SnackbarHost(
-            hostState = snackbar,
-            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp)
-        ) { data ->
-            val msg = data.visuals.message
-            val isError = msg.startsWith("Ошибка", ignoreCase = true) ||
-                msg.startsWith("Ядро не запустилось", ignoreCase = true) ||
-                msg.contains("не удалось", ignoreCase = true) ||
-                msg.contains("Сначала", ignoreCase = true)
-            val bgColor = when {
-                isError && p.isDark -> Color(0xFF2B1416)
-                isError -> Color(0xFFFEF2F2)
-                else -> p.page
-            }
-            val borderColor = if (isError) Color(0x88DC2626) else p.accent.copy(alpha = 0.55f)
-            val textColor = when {
-                isError && p.isDark -> Color(0xFFFECACA)
-                isError -> Color(0xFF991B1B)
-                else -> p.ink
-            }
-            val dotColor = if (isError) Color(0xFFDC2626) else p.accent
-            Surface(
-                onClick = { data.dismiss() },
-                modifier = Modifier.padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(999.dp),
-                color = bgColor,
-                border = BorderStroke(1.dp, borderColor),
-                shadowElevation = 14.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+            // Flat matte top-center toast
+            SnackbarHost(
+                hostState = snackbar,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp)
+            ) { data ->
+                val msg = data.visuals.message
+                val isError = msg.startsWith("Ошибка", ignoreCase = true) ||
+                    msg.startsWith("Ядро не запустилось", ignoreCase = true) ||
+                    msg.contains("не удалось", ignoreCase = true) ||
+                    msg.contains("Сначала", ignoreCase = true)
+                val bgColor = when {
+                    isError && p.isDark -> Color(0xFF2B1416)
+                    isError -> Color(0xFFFEF2F2)
+                    else -> p.elevated
+                }
+                val borderColor = if (isError) p.err.copy(alpha = 0.55f) else p.lineStrong
+                val textColor = when {
+                    isError && p.isDark -> Color(0xFFFECACA)
+                    isError -> Color(0xFF991B1B)
+                    else -> p.ink
+                }
+                val dotColor = if (isError) p.err else p.accent
+                Surface(
+                    onClick = { data.dismiss() },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(RiftRadius.Pill),
+                    color = bgColor,
+                    border = BorderStroke(1.dp, borderColor),
+                    shadowElevation = 6.dp
                 ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-                    Text(msg, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 3)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                        Text(msg, color = textColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 3)
+                    }
                 }
             }
-        }
         }
     }
 }
 
 @Composable
-private fun SharedGlobeBackdrop(
+private fun HomeScreen(
     p: RpPalette,
     state: AppState,
     runtime: RuntimeState,
     geoMap: Map<String, AppRepository.GeoInfo>,
     pings: Map<String, String>,
-    isHomeTab: Boolean,
     isWide: Boolean,
-    horizonFromBottom: Dp?,
-    exactHorizonYInRootPx: Float? = null,
-    topSafeInsetDp: Dp = 64.dp,
-    controller: GlobeController? = null,
     repository: AppRepository? = null,
-    modifier: Modifier = Modifier
+    onToggleConnect: () -> Unit,
+    onSelectMode: (String) -> Unit,
+    onOpenServers: () -> Unit
 ) {
+    val context = LocalContext.current
+    val inPreview = LocalInspectionMode.current
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = !inPreview && RiftGlobeConfig.isReducedMotion(context)
+
     val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
     LaunchedEffect(active?.server) {
         active?.server?.let { repository?.ensureGeo(it) }
     }
     val geo = active?.server?.let { geoMap[it] }
+    val homeGeo = geoMap["__home__"]
+    val activePingText = active?.id?.let { pings[it] }?.takeIf { it.isNotBlank() && it != "…" && it != "ошибка" } ?: ""
+
     val idleNodes = remember(state.profiles, geoMap, pings, active?.id) {
         val grouped = linkedMapOf<String, GlobeNode>()
         for (prof in state.profiles) {
@@ -695,6 +566,7 @@ private fun SharedGlobeBackdrop(
         }
         grouped.values.toList()
     }
+
     val secondaryNodes = remember(runtime.connected, state.mode, state.confText, state.profiles, geoMap, active?.id) {
         if (!runtime.connected || state.mode != "rules") emptyList()
         else {
@@ -714,104 +586,6 @@ private fun SharedGlobeBackdrop(
         }
     }
 
-    val context = LocalContext.current
-    val inPreview = LocalInspectionMode.current
-    val homeGeo = geoMap["__home__"]
-    val activePingText = active?.id?.let { pings[it] }?.takeIf { it.isNotBlank() && it != "…" && it != "ошибка" } ?: ""
-    val reducedMotion = !inPreview && RiftMotion.isReducedMotion(context)
-    val animatedBgProgress by animateFloatAsState(
-        targetValue = if (isHomeTab) 0f else 1f,
-        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
-        label = "globe_tab_bg"
-    )
-    val zoomDurMs = if (reducedMotion) 0 else (if (runtime.connected) RiftMotion.CONNECT_FLY_MS else RiftMotion.DISCONNECT_FLY_MS).toInt()
-    val animatedZoomProgress by animateFloatAsState(
-        targetValue = if (runtime.connected) 1f else 0f,
-        animationSpec = tween(durationMillis = zoomDurMs, easing = FastOutSlowInEasing),
-        label = "globe_connected_zoom"
-    )
-    val bgProgress = if (inPreview) (if (isHomeTab) 0f else 1f) else animatedBgProgress
-    val zoomProgress = if (inPreview) (if (runtime.connected) 1f else 0f) else animatedZoomProgress
-
-    BoxWithConstraints(modifier = modifier) {
-        val extraTop = 200.dp
-        val extraSide = 180.dp
-        val density = LocalDensity.current
-        val extraTopPx = with(density) { extraTop.toPx() }
-        val extraSidePx = with(density) { extraSide.toPx() }
-        val topSafeInsetPx = with(density) { topSafeInsetDp.toPx() } + extraTopPx
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .layout { measurable, constraints ->
-                    val extraTopInt = extraTop.roundToPx()
-                    val extraSideInt = extraSide.roundToPx()
-                    val w = constraints.maxWidth + extraSideInt * 2
-                    val h = constraints.maxHeight + extraTopInt
-                    val placeable = measurable.measure(
-                        constraints.copy(minWidth = w, maxWidth = w, minHeight = h, maxHeight = h)
-                    )
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(-extraSideInt, -extraTopInt)
-                    }
-                }
-                .graphicsLayer {
-                    clip = false
-                    val homeScale = 0.50f + 0.50f * zoomProgress
-                    val bgScale = 1.02f
-                    val finalScale = homeScale + (bgScale - homeScale) * bgProgress
-                    transformOrigin = TransformOrigin(0.5f, 0.5f)
-                    scaleX = finalScale
-                    scaleY = finalScale
-                    alpha = 1f - 0.65f * bgProgress
-                    translationY = (size.height - extraTopPx) * 0.34f * bgProgress
-                    translationX = if (isWide) -(size.width - extraSidePx * 2f) * 0.16f * (1f - bgProgress) else 0f
-                }
-        ) {
-            RealWorldGlobe(
-                connected = runtime.connected,
-                dark = p.isDark,
-                countryCode = geo?.countryCode ?: "",
-                countryName = geo?.country ?: "",
-                targetLat = geo?.lat ?: 50.1,
-                targetLon = geo?.lon ?: 14.4,
-                homeCountryCode = homeGeo?.countryCode ?: "",
-                homeCountryName = homeGeo?.country ?: "",
-                homeLat = homeGeo?.lat ?: 55.75,
-                homeLon = homeGeo?.lon ?: 37.62,
-                activePingText = activePingText,
-                idleNodes = idleNodes,
-                secondaryNodes = secondaryNodes,
-                horizonFromBottom = horizonFromBottom,
-                horizonYFromTopPx = exactHorizonYInRootPx?.let { it + extraTopPx },
-                topSafeInsetPx = topSafeInsetPx,
-                extraTopPx = extraTopPx,
-                extraSidePx = extraSidePx,
-                showIdleBadges = isHomeTab,
-                interactive = isHomeTab && controller == null,
-                controller = controller,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    p: RpPalette,
-    state: AppState,
-    runtime: RuntimeState,
-    geoMap: Map<String, AppRepository.GeoInfo>,
-    pings: Map<String, String>,
-    isWide: Boolean,
-    repository: AppRepository? = null,
-    globeController: GlobeController? = null,
-    onPowerButtonCenterY: (Float) -> Unit = {},
-    onToggleConnect: () -> Unit,
-    onSelectMode: (String) -> Unit,
-    onOpenServers: () -> Unit
-) {
-    val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
     val homeLifecycleOwner = LocalLifecycleOwner.current
     var homeResumed by remember { mutableStateOf(homeLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(homeLifecycleOwner) {
@@ -834,277 +608,334 @@ private fun HomeScreen(
         }
     }
 
-    val controlsBlock: @Composable (Modifier) -> Unit = { mod ->
-        val context = LocalContext.current
-        val inPreview = LocalInspectionMode.current
-        val scope = rememberCoroutineScope()
-        val reducedMotion = !inPreview && RiftMotion.isReducedMotion(context)
-        var powerTransitioning by remember { mutableStateOf(false) }
-        val isTransitioning = runtime.connecting || powerTransitioning
-        val isConnectedVisual = runtime.connected && !powerTransitioning
+    var powerTransitioning by remember { mutableStateOf(false) }
+    val isTransitioning = runtime.connecting || powerTransitioning
+    val isConnectedVisual = runtime.connected && !powerTransitioning
 
-        val pulseTransition = rememberInfiniteTransition(label = "power_ring_pulse")
-        val pulsePhase by pulseTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(RiftMotion.POWER_PULSE_MS, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "power_ring_pulse_phase"
+    val pulseTransition = rememberInfiniteTransition(label = "rift_power_pulse")
+    val pulsePhase by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(RiftGlobeConfig.POWER_PULSE_MS, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rift_power_pulse_phase"
+    )
+
+    val displayGeo = if (runtime.connected) geo else homeGeo
+    val coordLabel = if (displayGeo != null) {
+        val ns = if (displayGeo.lat >= 0) "N" else "S"
+        val ew = if (displayGeo.lon >= 0) "E" else "W"
+        String.format("%.2f° %s, %.2f° %s", abs(displayGeo.lat), ns, abs(displayGeo.lon), ew)
+    } else ""
+
+    val statusDotColor = when {
+        isTransitioning -> p.warn
+        runtime.connected -> p.ok
+        else -> p.muted
+    }
+    val statusCountry = if (runtime.connected) {
+        geo?.country?.ifBlank { active?.name ?: "" } ?: ""
+    } else {
+        homeGeo?.country ?: ""
+    }
+    val statusBadgeText = buildString {
+        append(
+            when {
+                isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
+                runtime.connected -> "Подключено"
+                else -> "Отключено"
+            }
         )
-        val animatedGlowAlpha by animateFloatAsState(
-            targetValue = if (isConnectedVisual || isTransitioning) 1f else 0f,
-            animationSpec = tween(if (reducedMotion) 0 else 320),
-            label = "power_glow"
-        )
-        val glowAlpha = if (inPreview) (if (runtime.connected) 1f else 0f) else animatedGlowAlpha
-        Column(
+        if (statusCountry.isNotBlank()) append(" · ").append(statusCountry)
+    }
+
+    val stageCard: @Composable (Modifier) -> Unit = { mod ->
+        Surface(
             modifier = mod,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
+            shape = RoundedCornerShape(RiftRadius.Panel),
+            color = p.stage,
+            border = BorderStroke(1.dp, p.line)
         ) {
-            // Compact frosted glass server selector pill floating over globe lower hemisphere
-            RpGlassPill(
-                p = p,
-                modifier = Modifier.wrapContentWidth().heightIn(min = 38.dp),
-                color = if (p.isDark) Color(0xCC131720) else p.glassBg,
-                borderColor = if (p.isDark) p.lineStrong else p.glassBorder,
-                onClick = onOpenServers
+            Box(Modifier.fillMaxSize()) {
+                RealWorldGlobe(
+                    connected = runtime.connected,
+                    dark = p.isDark,
+                    countryCode = geo?.countryCode ?: "",
+                    countryName = geo?.country ?: "",
+                    targetLat = geo?.lat ?: 50.1,
+                    targetLon = geo?.lon ?: 14.4,
+                    homeCountryCode = homeGeo?.countryCode ?: "",
+                    homeCountryName = homeGeo?.country ?: "",
+                    homeLat = homeGeo?.lat ?: 55.75,
+                    homeLon = homeGeo?.lon ?: 37.62,
+                    activePingText = activePingText,
+                    idleNodes = idleNodes,
+                    secondaryNodes = secondaryNodes,
+                    interactive = true,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Top-left status capsule (matches Rift desktop)
+                Surface(
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                    shape = RoundedCornerShape(RiftRadius.Pill),
+                    color = p.card,
+                    border = BorderStroke(1.dp, p.line)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(statusDotColor))
+                        Text(
+                            statusBadgeText,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Top-right coordinates capsule (matches Rift desktop)
+                if (coordLabel.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                        shape = RoundedCornerShape(RiftRadius.Pill),
+                        color = p.card,
+                        border = BorderStroke(1.dp, p.line)
+                    ) {
+                        Text(
+                            text = coordLabel,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = p.secondary,
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                // Bottom-left active server selector capsule
+                Surface(
+                    onClick = onOpenServers,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                    shape = RoundedCornerShape(RiftRadius.Pill),
+                    color = p.card,
+                    border = BorderStroke(1.dp, p.line)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = active?.name ?: "Выберите сервер",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 200.dp)
+                        )
+                        if (active != null) {
+                            Text(active.shortProto, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = p.muted)
+                        }
+                        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = p.muted)
+                    }
+                }
+            }
+        }
+    }
+
+    val controlsPanel: @Composable (Modifier) -> Unit = { mod ->
+        val powerInteraction = remember { MutableInteractionSource() }
+        val powerPressed by powerInteraction.collectIsPressedAsState()
+        val powerScale by animateFloatAsState(
+            targetValue = if (powerPressed) 0.93f else 1f,
+            animationSpec = tween(if (reducedMotion) 0 else 110),
+            label = "rift_power_scale"
+        )
+        val ringColor = when {
+            isTransitioning -> p.warn
+            isConnectedVisual -> p.ok
+            else -> p.lineStrong
+        }
+        val iconTint = when {
+            isTransitioning -> p.warn
+            isConnectedVisual -> p.ok
+            else -> p.ink
+        }
+        val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
+
+        Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Flat Rift Power + Session Card
+            Surface(
+                shape = RoundedCornerShape(RiftRadius.Card),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // Clean Rift status-ring power button (no floating dot, no solid fill)
                     Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    isTransitioning -> p.warn
-                                    runtime.connected -> p.ok
-                                    else -> p.muted.copy(alpha = 0.55f)
+                        modifier = Modifier
+                            .size(56.dp)
+                            .graphicsLayer {
+                                scaleX = powerScale
+                                scaleY = powerScale
+                            }
+                            .drawBehind {
+                                val baseR = size.minDimension * 0.5f
+                                if (isTransitioning && !reducedMotion) {
+                                    val expand = pulsePhase * 10.dp.toPx()
+                                    val pulseAlpha = (1f - pulsePhase) * 0.65f
+                                    drawCircle(
+                                        color = p.warn.copy(alpha = pulseAlpha),
+                                        radius = baseR + expand,
+                                        center = center,
+                                        style = Stroke(width = 2.dp.toPx())
+                                    )
                                 }
+                            }
+                            .clip(CircleShape)
+                            .background(p.stage)
+                            .border(
+                                width = if (isTransitioning || isConnectedVisual) 2.2.dp else 1.5.dp,
+                                color = ringColor,
+                                shape = CircleShape
                             )
-                    )
-                    Text(
-                        active?.name ?: "Выберите сервер",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = p.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (active != null) {
-                        Text("·", fontSize = 12.sp, color = p.muted.copy(alpha = 0.7f))
-                        Text(active.shortProto, fontSize = 12.sp, color = p.muted, fontWeight = FontWeight.Medium)
+                            .clickable(
+                                interactionSource = powerInteraction,
+                                indication = null,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (!reducedMotion) {
+                                        powerTransitioning = true
+                                        scope.launch {
+                                            delay(RiftGlobeConfig.POWER_TRANSITION_MS)
+                                            powerTransitioning = false
+                                        }
+                                    }
+                                    onToggleConnect()
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.PowerSettingsNew,
+                            contentDescription = "Питание",
+                            modifier = Modifier.size(25.dp),
+                            tint = iconTint
+                        )
                     }
-                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = p.muted)
+
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = when {
+                                isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
+                                runtime.connected -> "Подключено"
+                                else -> "Отключено"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                isTransitioning -> p.warn
+                                runtime.connected -> p.ok
+                                else -> p.ink
+                            }
+                        )
+                        Text(
+                            text = if (runtime.connected) "Сессия $sess" else "Нажмите для подключения",
+                            fontSize = 12.sp,
+                            color = p.muted,
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    PillBtn(
+                        p = p,
+                        text = if (runtime.connected || runtime.connecting) "Откл." else "Вкл.",
+                        primary = !runtime.connected && !runtime.connecting
+                    ) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (!reducedMotion) {
+                            powerTransitioning = true
+                            scope.launch {
+                                delay(RiftGlobeConfig.POWER_TRANSITION_MS)
+                                powerTransitioning = false
+                            }
+                        }
+                        onToggleConnect()
+                    }
                 }
             }
 
-            // Rift power button: clean status ring (off / amber 300ms transition + 1.2s pulse / green active), no solid fill, no floating dot
-            val powerInteraction = remember { MutableInteractionSource() }
-            val powerPressed by powerInteraction.collectIsPressedAsState()
-            val haptic = LocalHapticFeedback.current
-            val powerScale by animateFloatAsState(
-                targetValue = if (powerPressed) 0.93f else 1f,
-                animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
-                label = "power_press_scale"
-            )
-            val ringColor = when {
-                isTransitioning -> p.warn
-                isConnectedVisual -> p.ok
-                else -> p.lineStrong
-            }
-            val iconTint = when {
-                isTransitioning -> p.warn
-                isConnectedVisual -> p.ok
-                else -> p.ink
-            }
-            val innerBg = if (p.isDark) Color(0xE6131720) else Color(0xF5FFFFFF)
-            Box(
-                modifier = Modifier
-                    .padding(vertical = 4.dp)
-                    .size(78.dp)
-                    .onGloballyPositioned { coords ->
-                        onPowerButtonCenterY(coords.positionInRoot().y + coords.size.height * 0.5f)
-                    }
-                    .graphicsLayer {
-                        scaleX = powerScale
-                        scaleY = powerScale
-                    }
-                    .drawBehind {
-                        val baseR = size.minDimension * 0.5f
-                        if (isTransitioning && !reducedMotion) {
-                            val expand = pulsePhase * 14.dp.toPx()
-                            val pulseAlpha = (1f - pulsePhase) * 0.62f
-                            drawCircle(
-                                color = p.warn.copy(alpha = pulseAlpha),
-                                radius = baseR + expand,
-                                center = center,
-                                style = Stroke(width = 2.2.dp.toPx())
-                            )
-                        }
-                        if (glowAlpha > 0.005f) {
-                            val auraColor = if (isTransitioning) p.warn else p.ok
-                            val glowRadius = baseR + 18.dp.toPx()
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0.0f to auraColor.copy(alpha = 0.24f * glowAlpha),
-                                    0.6f to auraColor.copy(alpha = 0.08f * glowAlpha),
-                                    1.0f to Color.Transparent,
-                                    center = center,
-                                    radius = glowRadius
-                                ),
-                                radius = glowRadius,
-                                center = center
-                            )
-                        }
-                    }
-                    .clip(CircleShape)
-                    .background(innerBg)
-                    .border(
-                        width = if (isTransitioning || isConnectedVisual) 2.2.dp else 1.5.dp,
-                        color = ringColor,
-                        shape = CircleShape
-                    )
-                    .clickable(
-                        interactionSource = powerInteraction,
-                        indication = null,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (!reducedMotion) {
-                                powerTransitioning = true
-                                scope.launch {
-                                    delay(RiftMotion.POWER_TRANSITION_MS)
-                                    powerTransitioning = false
-                                }
-                            }
-                            onToggleConnect()
-                        }
-                    ),
-                contentAlignment = Alignment.Center
+            // 3-column Rift metrics row (ЗАГРУЗКА / ОТДАЧА / ЗАДЕРЖКА synced with Bytes/Bits)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    Icons.Outlined.PowerSettingsNew,
-                    contentDescription = "Питание",
-                    modifier = Modifier.size(31.dp),
-                    tint = iconTint
+                MetricCard(
+                    p = p,
+                    title = "ЗАГРУЗКА",
+                    value = formatSpeed(runtime.downMbps, state.speedUnit),
+                    sub = if (runtime.connected) formatBytes(runtime.downBytes) else "Нет сессии",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricCard(
+                    p = p,
+                    title = "ОТДАЧА",
+                    value = formatSpeed(runtime.upMbps, state.speedUnit),
+                    sub = if (runtime.connected) formatBytes(runtime.upBytes) else "Нет сессии",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricCard(
+                    p = p,
+                    title = "ЗАДЕРЖКА",
+                    value = if (runtime.connected && activePingText.isNotBlank()) activePingText else "—",
+                    sub = if (runtime.connected) "Активный узел" else "Ожидание",
+                    modifier = Modifier.weight(1f)
                 )
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    when {
-                        isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
-                        runtime.connected -> "Подключено"
-                        else -> "Отключено"
-                    },
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = when {
-                        isTransitioning -> p.warn
-                        runtime.connected -> p.ok
-                        else -> p.ink
-                    }
-                )
-                val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
-                val activePingStr = if (runtime.connected && active != null) pings[active.id]?.takeIf { it.isNotBlank() && it != "…" } else null
-                Text(
-                    buildString {
-                        append(sess)
-                        if (activePingStr != null) append(" · ").append(activePingStr)
-                        append(" · ↓ ").append(formatSpeed(runtime.downMbps, state.speedUnit))
-                        append(" · ↑ ").append(formatSpeed(runtime.upMbps, state.speedUnit))
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = p.ink.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-                )
-            }
-
-            // Glassmorphism 2-mode segmented control
-            RpGlassSegmentedControl(
+            // Flat matte 2-mode segmented control
+            RiftSegmentedControl(
                 p = p,
                 options = listOf("rules" to "По правилам", "proxy" to "Всё через VPN"),
                 selectedKey = if (state.mode == "proxy") "proxy" else "rules",
                 onSelect = onSelectMode,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
 
-    var homeOriginX by remember { mutableFloatStateOf(0f) }
-    var homeOriginY by remember { mutableFloatStateOf(0f) }
-    var controlsTopYInRoot by remember { mutableFloatStateOf(-1f) }
-    val dragMod = if (globeController != null) {
-        Modifier
-            .onGloballyPositioned { coords ->
-                val pos = coords.positionInRoot()
-                homeOriginX = pos.x
-                homeOriginY = pos.y
-            }
-            .pointerInput(globeController) {
-                var dragAllowed = false
-                detectDragGestures(
-                    onDragStart = { startOffset ->
-                        val sx = homeOriginX + startOffset.x
-                        val sy = homeOriginY + startOffset.y
-                        val activeScale = if (runtime.connected) 1f else 0.50f
-                        val inCircle = globeController.radius > 0f &&
-                            hypot(sx - globeController.centerX, sy - globeController.centerY) <= globeController.radius * activeScale
-                        val aboveControls = controlsTopYInRoot <= 0f || sy < controlsTopYInRoot
-                        dragAllowed = inCircle && aboveControls
-                        if (dragAllowed) globeController.setDragging(true)
-                    },
-                    onDragEnd = {
-                        if (dragAllowed) globeController.setDragging(false)
-                        dragAllowed = false
-                    },
-                    onDragCancel = {
-                        if (dragAllowed) globeController.setDragging(false)
-                        dragAllowed = false
-                    },
-                    onDrag = { change, dragAmount ->
-                        if (dragAllowed) {
-                            change.consume()
-                            globeController.dragBy(dragAmount.x, dragAmount.y)
-                        }
-                    }
-                )
-            }
-    } else Modifier
-
     if (isWide) {
-        // Two-pane balanced layout for unfolded Fold / tablet screens (globe sits in shared backdrop on the left)
         Row(
-            modifier = Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 24.dp, end = 24.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(24.dp)
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.weight(1f).fillMaxHeight().then(dragMod))
-            controlsBlock(Modifier.widthIn(max = 360.dp).fillMaxWidth())
+            stageCard(Modifier.weight(1f).fillMaxHeight())
+            controlsPanel(Modifier.width(340.dp))
         }
     } else {
-        // Phone: floating glass server pill & horizon-straddling power button strictly above BottomBar
-        val bottomBarPad = LocalBottomBarPadding.current
-        Box(modifier = Modifier.fillMaxSize().then(dragMod)) {
-            controlsBlock(
-                Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 12.dp + bottomBarPad)
-                    .onGloballyPositioned { coords ->
-                        controlsTopYInRoot = coords.positionInRoot().y
-                    }
-            )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            stageCard(Modifier.weight(1f).fillMaxWidth().heightIn(min = 240.dp))
+            controlsPanel(Modifier.fillMaxWidth())
         }
     }
 }
@@ -1113,18 +944,30 @@ private fun HomeScreen(
 private fun MetricCard(p: RpPalette, title: String, value: String, sub: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(RiftRadius.Card),
         color = p.card,
         border = BorderStroke(1.dp, p.line)
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = 11.sp, color = p.muted)
-            Text(value, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = p.ink)
-            Text(sub, fontSize = 11.sp, color = p.muted)
+        Column(Modifier.padding(horizontal = 11.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = p.muted, letterSpacing = 0.4.sp, maxLines = 1)
+            Text(
+                value,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.5.sp,
+                color = p.ink,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            )
+            Text(sub, fontSize = 10.5.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
+/**
+ * Flat matte Rift button (zero glass, zero blur, zero specular gradients).
+ */
 @Composable
 private fun PillBtn(
     p: RpPalette,
@@ -1133,113 +976,108 @@ private fun PillBtn(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
     val haptic = LocalHapticFeedback.current
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
-        label = "pill_press_scale"
-    )
-    val pressBloom by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = tween(130),
-        label = "pill_press_bloom"
-    )
-    val shape = RoundedCornerShape(999.dp)
-    val backdrop = LocalGlassBackdrop.current
-    val inPreview = LocalInspectionMode.current
-    val useRealLiquidGlass = !primary && backdrop != null && !inPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val bgColor = if (primary) p.controlBg else p.glassBg
-    val rimBrush = remember(primary, p.isDark) {
-        if (primary) {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (p.isDark) 0.85f else 0.55f),
-                0.5f to Color.White.copy(alpha = 0.15f),
-                1.0f to Color.White.copy(alpha = 0.35f)
-            )
-        } else {
-            Brush.verticalGradient(
-                0.0f to Color.White.copy(alpha = if (p.isDark) 0.38f else 0.85f),
-                0.5f to p.lineStrong.copy(alpha = 0.35f),
-                1.0f to Color.White.copy(alpha = if (p.isDark) 0.18f else 0.30f)
+    val shape = RoundedCornerShape(RiftRadius.Control)
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        modifier = modifier,
+        shape = shape,
+        color = if (primary) p.controlBg else p.card,
+        border = BorderStroke(1.dp, if (primary) p.controlBg else p.lineStrong)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (primary) p.controlFg else p.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
-    val surfaceMod = if (useRealLiquidGlass) {
-        val tintColor = if (p.isDark) Color(0xFF0E1420).copy(alpha = 0.24f) else Color.White.copy(alpha = 0.36f)
-        modifier.drawBackdrop(
-            backdrop = backdrop,
-            shape = { shape },
-            highlight = { Highlight.Default },
-            effects = {
-                vibrancy()
-                blur(4.dp.toPx())
-                lens(14.dp.toPx(), 26.dp.toPx(), depthEffect = true, chromaticAberration = true)
-            },
-            layerBlock = {
-                scaleX = pressScale
-                scaleY = pressScale
-            },
-            onDrawSurface = {
-                drawRect(tintColor)
-                if (pressBloom > 0.01f) {
-                    drawRect(Color.White.copy(alpha = 0.18f * pressBloom))
-                }
-            }
-        )
-    } else {
-        modifier
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(shape)
-            .background(bgColor, shape)
-            .background(
-                Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = if (primary) 0.18f else if (p.isDark) 0.10f else 0.45f),
-                    0.45f to Color.Transparent,
-                    1.0f to Color.White.copy(alpha = 0.04f)
-                ),
-                shape
-            )
-            .drawWithContent {
-                drawContent()
-                if (pressBloom > 0.01f) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            0.0f to Color.White.copy(alpha = 0.22f * pressBloom),
-                            0.75f to Color.White.copy(alpha = 0.05f * pressBloom),
-                            1.0f to Color.Transparent,
-                            center = center,
-                            radius = size.maxDimension * 0.65f
-                        )
-                    )
-                }
-            }
-            .border(0.9.dp, rimBrush, shape)
-    }
-    Box(
-        modifier = surfaceMod
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
-            )
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center
+}
+
+@Composable
+private fun ConfigsScreen(
+    p: RpPalette,
+    state: AppState,
+    repository: AppRepository,
+    onImportConf: () -> Unit,
+    onExportConf: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val parsed = remember(state.confText) { ConfManager.parse(state.confText) }
+    var draft by remember(state.confText) { mutableStateOf(state.confText) }
+    val dirty = draft != state.confText
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (primary) p.controlFg else p.ink,
-            maxLines = 1
-        )
+        Surface(
+            shape = RoundedCornerShape(RiftRadius.Panel),
+            color = p.card,
+            border = BorderStroke(1.dp, p.line),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RiftConfigsIcon(tint = p.accent, size = 20.dp)
+                        Column {
+                            Text(state.confName.ifBlank { "rift.conf" }, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = p.ink)
+                            Text("Групп правил: ${parsed.groups.size} · FINAL: ${parsed.finalPolicy}", fontSize = 11.5.sp, color = p.muted)
+                        }
+                    }
+                    if (dirty) {
+                        PillBtn(p, "Сохранить", primary = true) {
+                            repository.update { it.copy(confText = draft) }
+                            onNotify("Конфигурация сохранена")
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillBtn(p, "Импорт .conf", primary = true, modifier = Modifier.weight(1f), onClick = onImportConf)
+                    PillBtn(p, "Экспорт .conf", primary = false, modifier = Modifier.weight(1f), onClick = onExportConf)
+                    PillBtn(p, "Сбросить", primary = false) {
+                        draft = ConfManager.DEFAULT_CONF
+                        repository.update { it.copy(confText = ConfManager.DEFAULT_CONF) }
+                        onNotify("Конфигурация сброшена")
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(RiftRadius.Card),
+            color = p.card,
+            border = BorderStroke(1.dp, p.line),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                colors = rpFieldColors(p),
+                shape = RoundedCornerShape(RiftRadius.Control),
+                textStyle = LocalTextStyle.current.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            )
+        }
     }
 }
 
@@ -2619,17 +2457,18 @@ private fun rpFieldColors(p: RpPalette) = OutlinedTextFieldDefaults.colors(
     unfocusedLabelColor = p.ink.copy(alpha = 0.7f),
     focusedPlaceholderColor = p.muted,
     unfocusedPlaceholderColor = p.muted,
-    focusedContainerColor = p.panel,
-    unfocusedContainerColor = p.panel
+    focusedContainerColor = p.input,
+    unfocusedContainerColor = p.input
 )
 
 @Composable
-private fun RiftNavIcon(idx: Int, tint: Color, size: Dp = 21.dp) {
+private fun RiftNavIcon(idx: Int, tint: Color, size: Dp = 20.dp) {
     when (idx) {
         0 -> Icon(Icons.Outlined.Public, "Главная", Modifier.size(size), tint = tint)
         1 -> RiftServersIcon(tint = tint, size = size)
         2 -> Icon(Icons.AutoMirrored.Outlined.AltRoute, "Правила", Modifier.size(size), tint = tint)
         3 -> Icon(Icons.AutoMirrored.Outlined.ShowChart, "Логи", Modifier.size(size), tint = tint)
+        4 -> RiftConfigsIcon(tint = tint, size = size)
         else -> Icon(Icons.Outlined.Settings, "Настройки", Modifier.size(size), tint = tint)
     }
 }
@@ -2664,13 +2503,13 @@ private fun formatBytes(b: Long): String {
     }
 }
 
-@Preview(name = "Home — Connected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF0A0D12)
+@Preview(name = "Home — Connected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF090B0F)
 @Composable
 fun HomeScreenConnectedPreview() {
     HomeScreenPreviewContent(connected = true)
 }
 
-@Preview(name = "Home — Disconnected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF0A0D12)
+@Preview(name = "Home — Disconnected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF090B0F)
 @Composable
 fun HomeScreenDisconnectedPreview() {
     HomeScreenPreviewContent(connected = false)
@@ -2681,10 +2520,10 @@ private fun HomeScreenPreviewContent(connected: Boolean) {
     val p = rpPalette(true)
     val sampleProfile = Profile(
         id = "preview-de",
-        name = "2.26.11.33:3128",
-        type = "http",
+        name = "Frankfurt VLESS",
+        type = "vless",
         server = "2.26.11.33",
-        serverPort = 3128,
+        serverPort = 443,
         outboundJson = "{}"
     )
     val sampleState = AppState(
@@ -2698,108 +2537,23 @@ private fun HomeScreenPreviewContent(connected: Boolean) {
         startedAtMs = if (connected) System.currentTimeMillis() - 10_000L else 0L
     )
     val sampleGeo = mapOf(
-        "2.26.11.33" to AppRepository.GeoInfo("Германия", "DE", "Frankfurt", 51.16, 10.45)
+        "2.26.11.33" to AppRepository.GeoInfo("Германия", "DE", "Frankfurt", 51.16, 10.45),
+        "__home__" to AppRepository.GeoInfo("Россия", "RU", "Москва", 55.75, 37.62)
     )
     RoutePanelTheme(darkTheme = true) {
         Box(Modifier.fillMaxSize().background(p.page)) {
-            SharedGlobeBackdrop(
-                p = p,
-                state = sampleState,
-                runtime = sampleRuntime,
-                geoMap = sampleGeo,
-                pings = mapOf(sampleProfile.id to "119 мс"),
-                isHomeTab = true,
-                isWide = false,
-                horizonFromBottom = 173.dp,
-                modifier = Modifier.fillMaxSize()
-            )
             HomeScreen(
                 p = p,
                 state = sampleState,
                 runtime = sampleRuntime,
                 geoMap = sampleGeo,
-                pings = mapOf(sampleProfile.id to "119 мс"),
+                pings = mapOf(sampleProfile.id to "116 мс"),
                 isWide = false,
                 repository = null,
                 onToggleConnect = {},
                 onSelectMode = {},
                 onOpenServers = {}
             )
-        }
-    }
-}
-
-@Preview(name = "Background Tab — Connected", widthDp = 412, heightDp = 915, showBackground = true, backgroundColor = 0xFF0A0D12)
-@Composable
-fun BackgroundTabGlobePreview() {
-    val p = rpPalette(true)
-    val sampleProfile = Profile(
-        id = "preview-de",
-        name = "2.26.11.33:3128",
-        type = "http",
-        server = "2.26.11.33",
-        serverPort = 3128,
-        outboundJson = "{}"
-    )
-    val sampleState = AppState(
-        profiles = listOf(sampleProfile),
-        activeProfileId = sampleProfile.id,
-        mode = "rules",
-        theme = "dark"
-    )
-    val sampleRuntime = RuntimeState(connected = true, startedAtMs = System.currentTimeMillis() - 10_000L)
-    val sampleGeo = mapOf("2.26.11.33" to AppRepository.GeoInfo("Германия", "DE", "Frankfurt", 51.16, 10.45))
-    RoutePanelTheme(darkTheme = true) {
-        Box(Modifier.fillMaxSize().background(p.page)) {
-            SharedGlobeBackdrop(
-                p = p,
-                state = sampleState,
-                runtime = sampleRuntime,
-                geoMap = sampleGeo,
-                pings = mapOf(sampleProfile.id to "119 мс"),
-                isHomeTab = false,
-                isWide = false,
-                horizonFromBottom = 261.dp,
-                modifier = Modifier.fillMaxSize()
-            )
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("Серверы", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = p.ink)
-                repeat(3) { idx ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = p.card.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, p.line),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("2.26.11.33:3128 #${idx + 1}", color = p.ink, fontWeight = FontWeight.SemiBold)
-                            Text("119 мс", color = p.accent, fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-            // Mock floating BottomBar to verify connected country clears the dock
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                RpGlassPill(
-                    p = p,
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
-                    shape = RoundedCornerShape(30.dp),
-                    color = p.glassDockBg,
-                    borderColor = p.glassBorder
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Главная · Серверы · Правила · Домены · Настройки", fontSize = 11.sp, color = p.muted)
-                    }
-                }
-            }
         }
     }
 }

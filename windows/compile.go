@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/netip"
@@ -428,10 +429,10 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 		dns["servers"] = servers
 	}
-	inbounds := []object{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port, "tcp_fast_open": true}}
+	inbounds := []object{{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": port}}
 	route := object{"auto_detect_interface": s.Capture == "tun", "default_domain_resolver": defaultResolver, "final": "direct"}
 	rules := []object{
-		{"inbound": []string{"tun-in"}, "action": "sniff", "sniffer": []string{"http", "tls", "dns"}, "timeout": "300ms"},
+		{"action": "sniff", "sniffer": []string{"http", "tls", "dns", "quic"}, "timeout": "200ms"},
 		{"protocol": "dns", "action": "hijack-dns"},
 		{
 			"type":     "logical",
@@ -448,6 +449,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})
 	}
 	if s.Mode != "direct" && selected != "" {
+		rules = append(rules, object{"network": "udp", "port": 443, "action": "reject"})
 		rules = append(rules, object{"protocol": "quic", "action": "reject"})
 		if selectedIsHTTP {
 			rules = append(rules, object{"network": "udp", "action": "reject"})
@@ -460,11 +462,11 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 		stack := s.TUNStack
 		if !contains([]string{"mixed", "system", "gvisor"}, stack) {
-			stack = "system"
+			stack = "mixed"
 		}
 		mtu := s.TUNMTU
 		if mtu < 1280 || mtu > 9000 {
-			mtu = 1500
+			mtu = 1400
 		}
 		excludeSet := make(map[string]bool)
 		var excludeRoutes []string
@@ -478,9 +480,29 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			addExclude(cidr)
 		}
 		for _, p := range s.Profiles {
-			if host, ok := p.Outbound["server"].(string); ok {
-				if addr, err := netip.ParseAddr(strings.TrimSpace(host)); err == nil && addr.Is4() {
+			host, _ := p.Outbound["server"].(string)
+			host = strings.TrimSpace(host)
+			if host == "" {
+				continue
+			}
+			if addr, err := netip.ParseAddr(host); err == nil {
+				if addr.Is4() {
 					addExclude(addr.String() + "/32")
+				}
+				continue
+			}
+			// Dynamically exclude resolved IPv4 addresses of domain-based active proxy server
+			// so traffic to the proxy itself never loops into TUN
+			if "node-"+p.ID == selected {
+				resolveCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+				addrs, err := net.DefaultResolver.LookupNetIP(resolveCtx, "ip4", host)
+				cancel()
+				if err == nil {
+					for _, a := range addrs {
+						if a.Is4() {
+							addExclude(a.String() + "/32")
+						}
+					}
 				}
 			}
 		}
@@ -642,11 +664,9 @@ func tuneOutbound(outbound object) {
 	if !contains([]string{"http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive"}, kind) {
 		return
 	}
-	if kind == "socks" {
-		if _, exists := outbound["tcp_fast_open"]; !exists {
-			outbound["tcp_fast_open"] = true
-		}
-	}
+	// Strip TCP Fast Open (often dropped by ISP/NAT/Windows) and multiplex (HoL-blocking on streams & incompatible with Vision)
+	delete(outbound, "tcp_fast_open")
+	delete(outbound, "multiplex")
 	if _, exists := outbound["connect_timeout"]; !exists {
 		outbound["connect_timeout"] = "15s"
 	}

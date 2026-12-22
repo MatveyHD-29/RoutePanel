@@ -5,14 +5,19 @@ import android.provider.Settings
 import kotlin.math.pow
 
 /**
- * Motion & surgical glitch constants synced 1:1 with windows/ui/globe.js and windows/ui/app.js.
+ * Single source of truth for Rift globe & power-ring animation constants on Android,
+ * synced 1:1 with windows/ui/globe.js and windows/ui/app.js.
  */
-object RiftMotion {
-    // Power ring transition & pulse (windows/ui/app.js + styles.css)
+object RiftGlobeConfig {
+    // Camera zoom factors (matches windows/ui/globe.js)
+    const val IDLE_ZOOM: Float = 1.0f
+    const val CONNECTED_ZOOM: Float = 1.42f
+
+    // Power ring transition & pulse (matches windows/ui/app.js + styles.css)
     const val POWER_TRANSITION_MS: Long = 300L
     const val POWER_PULSE_MS: Int = 1200
 
-    // Symmetric globe transition timings (windows/ui/globe.js)
+    // Symmetric transition timings (matches windows/ui/globe.js)
     const val GLITCH_MS: Long = 390L
     const val BREAK_MS: Long = 24L
     const val CONNECT_FLY_MS: Long = 780L
@@ -40,6 +45,10 @@ object RiftMotion {
     const val GLITCH_EDGE_EXTEND_MAX: Float = 14f
     const val GLITCH_RIM_ALPHA: Float = 0.36f
 
+    // Disconnect synchronized home + pins reveal window inside disc_glitch
+    const val DISC_REVEAL_START: Float = 0.24f
+    const val DISC_REVEAL_SPAN: Float = 0.68f
+
     fun animatorDurationScale(context: Context): Float = runCatching {
         Settings.Global.getFloat(
             context.contentResolver,
@@ -56,22 +65,24 @@ object RiftMotion {
     }
 
     fun easeOutCubic(t: Float): Float {
-        val clamped = t.coerceIn(0f, 1f)
-        return 1f - (1f - clamped).pow(3)
+        val c = t.coerceIn(0f, 1f)
+        return 1f - (1f - c).pow(3)
     }
 
     fun easeInOutCubic(t: Float): Float {
-        val clamped = t.coerceIn(0f, 1f)
-        return if (clamped < 0.5f) {
-            4f * clamped * clamped * clamped
+        val c = t.coerceIn(0f, 1f)
+        return if (c < 0.5f) {
+            4f * c * c * c
         } else {
-            1f - (-2f * clamped + 2f).pow(3) / 2f
+            1f - (-2f * c + 2f).pow(3) / 2f
         }
     }
 
     fun glitchEnvelope(progress: Float): Float {
         val p = progress.coerceIn(0f, 1f)
-        if (p <= GLITCH_HOLD_RATIO) return 1f
+        if (p <= GLITCH_HOLD_RATIO) {
+            return 0.94f + 0.06f * kotlin.math.sin((p / GLITCH_HOLD_RATIO) * kotlin.math.PI.toFloat())
+        }
         val k = ((p - GLITCH_HOLD_RATIO) / (1f - GLITCH_HOLD_RATIO)).coerceIn(0f, 1f)
         return (1f - k).pow(GLITCH_DECAY_POWER)
     }
