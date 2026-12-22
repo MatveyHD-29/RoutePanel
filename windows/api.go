@@ -214,7 +214,7 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		e := app.core
 		app.mu.Unlock()
 		if e == nil || !e.running() {
-			respond(w, 400, object{"error": "Сначала подключите RoutePanel"})
+			respond(w, 400, object{"error": "Сначала подключите Rift"})
 			return
 		}
 		result, err := e.probe(r.Context(), input.Value)
@@ -244,9 +244,9 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 			respond(w, 500, object{"error": "Не удалось подготовить резервную копию: " + err.Error()})
 			return
 		}
-		savePath, ok, err := pickSaveFile("routepanel-backup.json")
+		savePath, ok, err := pickSaveFile("rift-backup.json")
 		if errors.Is(err, errNativeDialogUnsupported) {
-			respond(w, 200, object{"fallback": true, "name": "routepanel-backup.json", "text": string(raw)})
+			respond(w, 200, object{"fallback": true, "name": "rift-backup.json", "text": string(raw)})
 			return
 		}
 		if err != nil {
@@ -350,7 +350,7 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		e := app.core
 		app.mu.Unlock()
 		if e == nil || !e.running() {
-			respond(w, 400, object{"error": "Сначала подключите RoutePanel"})
+			respond(w, 400, object{"error": "Сначала подключите Rift"})
 			return
 		}
 		result, err := e.speedTest(r.Context())
@@ -387,7 +387,7 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		app.mu.Unlock()
 		if capture == "tun" && runtime.GOOS == "windows" && !isAdmin() {
 			if err := relaunchElevated("-auto-connect"); err != nil {
-				msg := "Для режима TUN требуются права администратора. Подтвердите запрос UAC или запустите RoutePanel от имени администратора."
+				msg := "Для режима TUN требуются права администратора. Подтвердите запрос UAC или запустите Rift от имени администратора."
 				app.mu.Lock()
 				app.setConnStatus("error", msg)
 				app.mu.Unlock()
@@ -426,6 +426,79 @@ func (app *application) action(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, object{"status": "disconnected"})
 		return
 	}
+	if input.Action == "subscription" {
+		parsed, err := safeRemoteURL(input.Value)
+		if err != nil {
+			respond(w, 400, object{"error": err.Error()})
+			return
+		}
+		name := strings.TrimSpace(input.Name)
+		if name == "" {
+			name = parsed.Hostname()
+		}
+		app.mu.Lock()
+		proxyAddr := app.activeProxyURL()
+		app.mu.Unlock()
+		profiles, headers, err := fetchSubscriptionProfiles(r.Context(), parsed.String(), proxyAddr)
+		if err != nil {
+			respond(w, 400, object{"error": err.Error()})
+			return
+		}
+		sub := subscription{
+			ID:      randomID(),
+			Name:    name,
+			URL:     parsed.String(),
+			Usage:   headers.Get("Subscription-Userinfo"),
+			Updated: time.Now().Format(time.RFC3339),
+		}
+		app.mu.Lock()
+		app.applySubscriptionProfiles(sub.ID, profiles)
+		app.state.Subscriptions = append(app.state.Subscriptions, sub)
+		err = app.save()
+		app.mu.Unlock()
+		if err != nil {
+			respond(w, 500, object{"error": err.Error()})
+			return
+		}
+		respond(w, 200, object{"count": len(profiles), "name": sub.Name})
+		return
+	}
+	if input.Action == "refresh" {
+		app.mu.Lock()
+		index := slices.IndexFunc(app.state.Subscriptions, func(s subscription) bool { return s.ID == input.ID })
+		if index < 0 {
+			app.mu.Unlock()
+			respond(w, 400, object{"error": "подписка не найдена"})
+			return
+		}
+		sub := app.state.Subscriptions[index]
+		proxyAddr := app.activeProxyURL()
+		app.mu.Unlock()
+		profiles, headers, err := fetchSubscriptionProfiles(r.Context(), sub.URL, proxyAddr)
+		if err != nil {
+			respond(w, 400, object{"error": err.Error()})
+			return
+		}
+		app.mu.Lock()
+		index = slices.IndexFunc(app.state.Subscriptions, func(s subscription) bool { return s.ID == sub.ID })
+		if index < 0 {
+			app.mu.Unlock()
+			respond(w, 400, object{"error": "подписка не найдена"})
+			return
+		}
+		app.applySubscriptionProfiles(sub.ID, profiles)
+		app.state.Subscriptions[index].Usage = headers.Get("Subscription-Userinfo")
+		app.state.Subscriptions[index].Updated = time.Now().Format(time.RFC3339)
+		updatedName := app.state.Subscriptions[index].Name
+		err = app.save()
+		app.mu.Unlock()
+		if err != nil {
+			respond(w, 500, object{"error": err.Error()})
+			return
+		}
+		respond(w, 200, object{"count": len(profiles), "name": updatedName})
+		return
+	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	output, err := app.apply(r, input)
@@ -452,7 +525,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 	case "select-group-member":
 		e := app.core
 		if e == nil || !e.running() {
-			return nil, fmt.Errorf("сначала подключите RoutePanel")
+			return nil, fmt.Errorf("сначала подключите Rift")
 		}
 		index := slices.IndexFunc(e.groups, func(group proxyGroupView) bool { return group.Tag == input.ID })
 		if index < 0 || e.groups[index].Kind != "select" ||
@@ -472,14 +545,14 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		app.state.SelectedMembers[e.groups[index].Name] = input.Value
 	case "start-domain-record":
 		if app.core == nil || !app.core.running() || app.core.recorder == nil {
-			return nil, fmt.Errorf("сначала подключите RoutePanel")
+			return nil, fmt.Errorf("сначала подключите Rift")
 		}
 		started := app.core.recorder.reset()
 		app.core.setDomainRecording(true)
 		return object{"recordStartedAt": started, "recording": true}, nil
 	case "toggle-domain-record":
 		if app.core == nil || !app.core.running() || app.core.recorder == nil {
-			return nil, fmt.Errorf("сначала подключите RoutePanel")
+			return nil, fmt.Errorf("сначала подключите Rift")
 		}
 		app.core.setDomainRecording(input.Enabled)
 		return object{"recording": input.Enabled}, nil
@@ -586,7 +659,7 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		return out, nil
 	case "open-browser":
 		if app.core == nil || !app.core.running() {
-			return nil, fmt.Errorf("Подключите RoutePanel, чтобы открыть браузер через прокси")
+			return nil, fmt.Errorf("Подключите Rift, чтобы открыть браузер через прокси")
 		}
 		return out, openProxiedBrowser(app.dir, app.core.port, "https://gemini.google.com/app")
 	case "disconnect":
@@ -1114,15 +1187,17 @@ func (app *application) activeProxyURL() string {
 	return ""
 }
 
-func (app *application) updateSubscription(ctx context.Context, sub subscription) (subscription, int, error) {
-	proxyAddr := app.activeProxyURL()
+func fetchSubscriptionProfiles(ctx context.Context, subURL, proxyAddr string) ([]profile, http.Header, error) {
 	agents := []string{"Happ/2.5.0", "HiddifyNext/2.5.7", "v2rayNG/1.9.16", "Shadowrocket/2100"}
 	var bestProfiles []profile
 	var bestHeaders http.Header
 	var lastErr error
 	var lastRejected int
 	for _, ua := range agents {
-		text, headers, err := fetchWithOptions(ctx, sub.URL, ua, proxyAddr)
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		text, headers, err := fetchWithOptions(ctx, subURL, ua, proxyAddr)
 		if err != nil {
 			lastErr = err
 			continue
@@ -1150,9 +1225,17 @@ func (app *application) updateSubscription(ctx context.Context, sub subscription
 	}
 	if len(bestProfiles) == 0 {
 		if lastErr != nil {
-			return sub, 0, lastErr
+			return nil, nil, lastErr
 		}
-		return sub, 0, fmt.Errorf("в подписке не найдено поддерживаемых серверов (отклонено: %d)", lastRejected)
+		return nil, nil, fmt.Errorf("в подписке не найдено поддерживаемых серверов (отклонено: %d)", lastRejected)
+	}
+	return bestProfiles, bestHeaders, nil
+}
+
+func (app *application) updateSubscription(ctx context.Context, sub subscription) (subscription, int, error) {
+	bestProfiles, bestHeaders, err := fetchSubscriptionProfiles(ctx, sub.URL, app.activeProxyURL())
+	if err != nil {
+		return sub, 0, err
 	}
 	app.applySubscriptionProfiles(sub.ID, bestProfiles)
 	sub.Usage = bestHeaders.Get("Subscription-Userinfo")
@@ -1161,6 +1244,12 @@ func (app *application) updateSubscription(ctx context.Context, sub subscription
 }
 
 func (app *application) autoRefreshLoop(stop <-chan struct{}) {
+	loopCtx, loopCancel := context.WithCancel(context.Background())
+	go func() {
+		<-stop
+		loopCancel()
+	}()
+	defer loopCancel()
 	initial := time.NewTimer(25 * time.Second)
 	ticker := time.NewTicker(10 * time.Minute)
 	defer initial.Stop()
@@ -1169,25 +1258,25 @@ func (app *application) autoRefreshLoop(stop <-chan struct{}) {
 		app.mu.Lock()
 		hours := app.state.SubUpdateHours
 		subs := slices.Clone(app.state.Subscriptions)
+		proxyAddr := app.activeProxyURL()
 		app.mu.Unlock()
 		if hours <= 0 || len(subs) == 0 {
 			return
 		}
 		interval := time.Duration(hours) * time.Hour
 		for _, sub := range subs {
+			if loopCtx.Err() != nil {
+				return
+			}
 			if sub.Updated != "" {
 				if ts, err := time.Parse(time.RFC3339, sub.Updated); err == nil && time.Since(ts) < interval {
 					continue
 				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			text, headers, err := fetch(ctx, sub.URL)
+			ctx, cancel := context.WithTimeout(loopCtx, 30*time.Second)
+			profiles, headers, err := fetchSubscriptionProfiles(ctx, sub.URL, proxyAddr)
 			cancel()
-			if err != nil {
-				continue
-			}
-			profiles, _ := parseProfiles(string(text))
-			if len(profiles) == 0 {
+			if err != nil || len(profiles) == 0 {
 				continue
 			}
 			app.mu.Lock()
@@ -1256,7 +1345,7 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 		}
 	}
 	if !hasKnownKey {
-		return nil, fmt.Errorf("в файле не найдены данные резервной копии RoutePanel")
+		return nil, fmt.Errorf("в файле не найдены данные резервной копии Rift")
 	}
 
 	var winState state
@@ -1330,7 +1419,7 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	} else if strings.TrimSpace(confText) != "" {
 		name := strings.TrimSpace(confName)
 		if name == "" {
-			name = "routepanel.conf"
+			name = "rift.conf"
 		}
 		if !strings.HasSuffix(strings.ToLower(name), ".conf") {
 			name += ".conf"

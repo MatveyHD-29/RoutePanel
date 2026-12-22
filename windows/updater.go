@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	appVersion = "2.4.2"
+	appVersion = "2.5.0"
 	githubRepo = "MatveyHD-29/RoutePanel"
 )
 
@@ -71,7 +71,7 @@ func checkForUpdate(ctx context.Context) (updateInfo, error) {
 	if err != nil {
 		return info, err
 	}
-	req.Header.Set("User-Agent", "RoutePanel/"+appVersion)
+	req.Header.Set("User-Agent", "Rift/"+appVersion)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
@@ -104,9 +104,12 @@ func checkForUpdate(ctx context.Context) (updateInfo, error) {
 	info.ReleaseURL = release.HTMLURL
 	info.Notes = strings.TrimSpace(release.Body)
 	for _, asset := range release.Assets {
-		if strings.EqualFold(asset.Name, "RoutePanel.exe") {
+		if strings.EqualFold(asset.Name, "Rift.exe") {
 			info.DownloadURL = asset.BrowserDownloadURL
 			break
+		}
+		if info.DownloadURL == "" && strings.EqualFold(asset.Name, "RoutePanel.exe") {
+			info.DownloadURL = asset.BrowserDownloadURL
 		}
 	}
 	info.Available = compareSemver(appVersion, latest) < 0 && info.DownloadURL != ""
@@ -126,7 +129,7 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 		return err
 	}
 	exeDir := filepath.Dir(exePath)
-	stagedPath := filepath.Join(exeDir, "RoutePanel.update.exe")
+	stagedPath := filepath.Join(exeDir, "Rift.update.exe")
 
 	reqCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
@@ -134,8 +137,20 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "RoutePanel/"+appVersion)
-	resp, err := (&http.Client{Timeout: 90 * time.Second}).Do(req)
+	req.Header.Set("User-Agent", "Rift/"+appVersion)
+	updateClient := &http.Client{
+		Timeout: 90 * time.Second,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("слишком много перенаправлений")
+			}
+			if next.URL.Scheme != "https" || isForbiddenFetchHost(next.URL.Hostname()) {
+				return fmt.Errorf("недопустимый источник обновления")
+			}
+			return nil
+		},
+	}
+	resp, err := updateClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("ошибка скачивания обновления: %w", err)
 	}
@@ -145,7 +160,7 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 	}
 	out, err := os.OpenFile(stagedPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
 	if err != nil {
-		return fmt.Errorf("нет прав на запись рядом с RoutePanel.exe: %w", err)
+		return fmt.Errorf("нет прав на запись рядом с Rift.exe: %w", err)
 	}
 	written, copyErr := io.Copy(out, io.LimitReader(resp.Body, 64<<20))
 	closeErr := out.Close()
@@ -163,8 +178,8 @@ func (app *application) applyWindowsUpdate(ctx context.Context, downloadURL stri
 	app.mu.Unlock()
 	_ = recoverSystemProxy(app.dir)
 
-	// Spawn a tiny detached updater batch script that waits for RoutePanel.exe to exit, swaps, and relaunches
-	batPath := filepath.Join(os.TempDir(), "routepanel-updater.bat")
+	// Spawn a tiny detached updater batch script that waits for Rift.exe to exit, swaps, and relaunches
+	batPath := filepath.Join(os.TempDir(), "rift-updater.bat")
 	pid := os.Getpid()
 	script := fmt.Sprintf("@echo off\r\n"+
 		":wait\r\n"+

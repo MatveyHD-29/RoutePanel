@@ -38,20 +38,26 @@ object Updater {
         val conn = (URL("https://api.github.com/repos/$GITHUB_REPO/releases/latest").openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 8000
-            setRequestProperty("User-Agent", "RoutePanel-Android/$CURRENT_VERSION")
+            setRequestProperty("User-Agent", "Rift-Android/$CURRENT_VERSION")
             setRequestProperty("Accept", "application/vnd.github+json")
         }
-        val code = conn.responseCode
-        if (code == 404) {
+        val body = try {
+            val code = conn.responseCode
+            if (code == 404) return@withContext UpdateInfo()
+            if (code !in 200..299) error("GitHub вернул HTTP $code")
+            val buf = ByteArray(1024 * 1024)
+            var total = 0
+            conn.inputStream.use { stream ->
+                while (total < buf.size) {
+                    val n = stream.read(buf, total, buf.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+            }
+            String(buf, 0, total, Charsets.UTF_8)
+        } finally {
             conn.disconnect()
-            return@withContext UpdateInfo()
         }
-        if (code !in 200..299) {
-            conn.disconnect()
-            error("GitHub вернул HTTP $code")
-        }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
         val obj = JSONObject(body)
         val latest = obj.optString("tag_name").trim().removePrefix("v")
         if (latest.isEmpty()) return@withContext UpdateInfo()
@@ -60,9 +66,13 @@ object Updater {
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
-                if (a.optString("name").equals("RoutePanel-android.apk", ignoreCase = true)) {
+                val name = a.optString("name")
+                if (name.equals("Rift-android.apk", ignoreCase = true)) {
                     dlUrl = a.optString("browser_download_url")
                     break
+                }
+                if (dlUrl.isEmpty() && name.equals("RoutePanel-android.apk", ignoreCase = true)) {
+                    dlUrl = a.optString("browser_download_url")
                 }
             }
         }
@@ -78,6 +88,9 @@ object Updater {
     }
 
     fun openUpdate(context: Context, downloadUrl: String) {
+        if (!downloadUrl.startsWith("https://github.com/$GITHUB_REPO/") &&
+            !downloadUrl.startsWith("https://objects.githubusercontent.com/")
+        ) return
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

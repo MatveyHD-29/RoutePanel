@@ -18,7 +18,7 @@ func lockData(dir string) (*os.File, error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("RoutePanel уже запущен")
+		return nil, fmt.Errorf("Rift уже запущен")
 	}
 	return f, nil
 }

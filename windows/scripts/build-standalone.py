@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a self-contained Windows RoutePanel with an optional first-run state."""
+"""Build a self-contained Windows Rift with an optional first-run state."""
 
 import argparse
 import os

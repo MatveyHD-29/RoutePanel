@@ -37,7 +37,7 @@ open class RoutePanelWidgetProvider : AppWidgetProvider() {
         fun updateAll(context: Context) {
             val mgr = AppWidgetManager.getInstance(context)
             val rt = RoutePanelVpnService.runtime.value
-            val repo = AppRepository(context)
+            val repo = AppRepository.getInstance(context)
             val state = repo.state.value
             val active = state.profiles.find { it.id == state.activeProfileId } ?: state.profiles.firstOrNull()
             val isOn = rt.connected || rt.connecting

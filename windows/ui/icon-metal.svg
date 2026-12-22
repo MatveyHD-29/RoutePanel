@@ -1,47 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
-    <!-- Machined dark titanium / brushed gunmetal plate -->
-    <linearGradient id="rp-metal-bg" x1="8" y1="6" x2="92" y2="94" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3a4250"/>
-      <stop offset="32%" stop-color="#222731"/>
-      <stop offset="68%" stop-color="#151820"/>
-      <stop offset="100%" stop-color="#262c38"/>
+    <linearGradient id="rift-metal-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#94a3b8"/>
+      <stop offset="45%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1e293b"/>
     </linearGradient>
-    <!-- Diagonal chrome sheen highlight -->
-    <linearGradient id="rp-metal-sheen" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
-      <stop offset="42%" stop-color="#ffffff" stop-opacity="0.03"/>
-      <stop offset="58%" stop-color="#ffffff" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.14"/>
-    </linearGradient>
-    <!-- Metallic chamfered rim -->
-    <linearGradient id="rp-metal-rim" x1="10" y1="6" x2="90" y2="94" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#9ca3af" stop-opacity="0.7"/>
-      <stop offset="50%" stop-color="#374151" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#cbd5e1" stop-opacity="0.55"/>
-    </linearGradient>
-    <!-- Liquid chrome / brushed silver R -->
-    <linearGradient id="rp-metal-r" x1="28" y1="22" x2="72" y2="76" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="38%" stop-color="#e2e8f0"/>
-      <stop offset="68%" stop-color="#94a3b8"/>
-      <stop offset="100%" stop-color="#f1f5f9"/>
-    </linearGradient>
-    <!-- Cool titanium-chrome cyber accent arrow -->
-    <linearGradient id="rp-metal-arr" x1="48" y1="53" x2="73" y2="76" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#a5f3fc"/>
-      <stop offset="52%" stop-color="#60a5fa"/>
-      <stop offset="100%" stop-color="#818cf8"/>
-    </linearGradient>
+    <clipPath id="rift-metal-clip">
+      <rect width="64" height="64" rx="15"/>
+    </clipPath>
   </defs>
-  <rect x="4" y="4" width="92" height="92" rx="24" fill="url(#rp-metal-bg)" stroke="url(#rp-metal-rim)" stroke-width="2.2"/>
-  <rect x="5.2" y="5.2" width="89.6" height="89.6" rx="22.8" fill="url(#rp-metal-sheen)"/>
-  <!-- Brushed chrome R -->
-  <path d="M33 72V28H52C60.5 28 66.5 33.4 66.5 41.2C66.5 48.8 60.8 54.4 52.5 54.4H49.5"
-        stroke="url(#rp-metal-r)" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Liquid titanium-cyan routing arrow -->
-  <path d="M49.5 54.5L65 69.5"
-        stroke="url(#rp-metal-arr)" stroke-width="9.2" stroke-linecap="round"/>
-  <path d="M71.5 57.8L71.5 72.8C71.5 73.9 70.6 74.8 69.5 74.8L54.5 74.8C52.7 74.8 51.8 72.6 53.1 71.3L68.1 56.3C69.4 55 71.5 55.9 71.5 57.8Z"
-        fill="url(#rp-metal-arr)"/>
+  <g clip-path="url(#rift-metal-clip)">
+    <rect width="64" height="64" fill="url(#rift-metal-bg)"/>
+    <path fill="#f8fafc" d="M19.2 13.5H31.8C39.6 13.5 44.8 18.2 44.8 24.7C44.8 29.4 41.8 32.9 36.2 34.1Q34.8 34.4 35.8 35.4L41.8 41.4V40.2A1.4 1.4 0 0 1 43.2 38.8H45.4A1.4 1.4 0 0 1 46.8 40.2V49A1.5 1.5 0 0 1 45.3 50.5H36.4A1.4 1.4 0 0 1 35 49.1V47A1.4 1.4 0 0 1 36.4 45.6H38.6L27.9 34.9C26.7 33.7 26.8 31.7 28.1 30.6C29 29.8 30.2 29.8 32 29.8C36.4 29.8 39.5 27.7 39.5 24.5C39.5 21.1 36.6 18.8 31.6 18.8H23V49.1A1.4 1.4 0 0 1 21.6 50.5H18.9A1.4 1.4 0 0 1 17.5 49.1V15.2A1.7 1.7 0 0 1 19.2 13.5Z"/>
+  </g>
+  <rect x="0.7" y="0.7" width="62.6" height="62.6" rx="14.3" fill="none" stroke="#cbd5e1" stroke-opacity="0.65" stroke-width="1.4"/>
 </svg>

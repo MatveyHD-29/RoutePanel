@@ -3,15 +3,24 @@ package com.routepanel.android.data
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
@@ -29,6 +38,10 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    private val stateLock = Any()
+    private val geoLock = Any()
+    private val geoSem = Semaphore(3)
+    private val pingSem = Semaphore(4)
     private val stateFile = File(context.filesDir, "state.json")
     private val _state = MutableStateFlow(load())
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -41,22 +54,103 @@ class AppRepository(private val context: Context) {
     private val _geo = MutableStateFlow(loadGeo())
     val geo: StateFlow<Map<String, GeoInfo>> = _geo.asStateFlow()
 
+    private val homeGeoKey = "__home__"
+    val homeGeo: GeoInfo? get() = _geo.value[homeGeoKey]
+
+    suspend fun ensureHomeGeo() = withContext(Dispatchers.IO) {
+        if (_geo.value.containsKey(homeGeoKey)) return@withContext
+        geoSem.withPermit {
+            if (_geo.value.containsKey(homeGeoKey)) return@withPermit
+            val info = fetchGeoIpWhoIs("") ?: fetchGeoJs("") ?: return@withPermit
+            val next = synchronized(geoLock) {
+                (_geo.value + (homeGeoKey to info)).also { _geo.value = it }
+            }
+            saveGeo(next)
+        }
+    }
+
+    private fun isPublicGlobalAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isSiteLocalAddress ||
+            addr.isLinkLocalAddress || addr.isMulticastAddress
+        ) return false
+        if (addr is Inet4Address) {
+            val b = addr.address
+            val b0 = b[0].toInt() and 0xFF
+            val b1 = b[1].toInt() and 0xFF
+            val b2 = b[2].toInt() and 0xFF
+            if (b0 == 100 && b1 in 64..127) return false // CGNAT 100.64.0.0/10
+            if (b0 == 198 && (b1 == 18 || b1 == 19)) return false // Benchmark/FakeIP 198.18.0.0/15
+            if (b0 == 192 && b1 == 0 && b2 == 2) return false
+            if (b0 == 198 && b1 == 51 && b2 == 100) return false
+            if (b0 == 203 && b1 == 0 && b2 == 113) return false
+            if (b0 == 255 && b1 == 255 && b2 == 255 && (b[3].toInt() and 0xFF) == 255) return false
+        }
+        return true
+    }
+
+    private fun validateRemoteUrl(urlStr: String): URL {
+        val parsed = runCatching { URL(urlStr.trim()) }.getOrNull()
+            ?: error("Нужна корректная ссылка HTTP/HTTPS")
+        val scheme = parsed.protocol.lowercase()
+        require(scheme == "https" || scheme == "http") { "Нужна корректная ссылка HTTP/HTTPS" }
+        require(parsed.userInfo.isNullOrEmpty()) { "Некорректная ссылка" }
+        val host = parsed.host.trim().trim('[', ']').lowercase()
+        require(host.isNotEmpty() && host != "localhost" && !host.endsWith(".localhost")) {
+            "Доступ к локальным и внутренним адресам запрещён"
+        }
+        val addrs = runCatching { InetAddress.getAllByName(host) }.getOrNull()
+            ?: error("Не удалось разрешить адрес источника")
+        require(addrs.isNotEmpty() && addrs.all { isPublicGlobalAddress(it) }) {
+            "Доступ к локальным и внутренним адресам запрещён"
+        }
+        return parsed
+    }
+
+    private fun readLimitedUtf8(stream: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        stream.use { s ->
+            while (true) {
+                val n = s.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) error("Ответ сервера превышает допустимый размер")
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     suspend fun ensureGeo(host: String) = withContext(Dispatchers.IO) {
         val clean = host.trim().trim('[', ']')
         if (clean.isEmpty() || _geo.value.containsKey(clean)) return@withContext
-        val ip = runCatching { java.net.InetAddress.getByName(clean).hostAddress }.getOrNull() ?: return@withContext
-        val info = fetchGeoIpWhoIs(ip) ?: fetchGeoJs(ip) ?: return@withContext
-        val next = _geo.value + (clean to info)
-        _geo.value = next
-        saveGeo(next)
+        val addr = runCatching { InetAddress.getByName(clean) }.getOrNull() ?: return@withContext
+        if (!isPublicGlobalAddress(addr)) return@withContext
+        val ip = addr.hostAddress ?: return@withContext
+        geoSem.withPermit {
+            if (_geo.value.containsKey(clean)) return@withPermit
+            val info = fetchGeoIpWhoIs(ip) ?: fetchGeoJs(ip) ?: return@withPermit
+            val next = synchronized(geoLock) {
+                val base = if (_geo.value.size >= 512) emptyMap() else _geo.value
+                (base + (clean to info)).also { _geo.value = it }
+            }
+            saveGeo(next)
+        }
     }
 
     private fun fetchGeoIpWhoIs(ip: String): GeoInfo? = runCatching {
-        val conn = (URL("https://ipwho.is/$ip?lang=ru").openConnection() as HttpURLConnection).apply {
+        val url = if (ip.isBlank()) "https://ipwho.is/?lang=ru" else "https://ipwho.is/$ip?lang=ru"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             connectTimeout = 3500; readTimeout = 3500
         }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
+        val body = try {
+            if (conn.responseCode != 200) return null
+            readLimitedUtf8(conn.inputStream, 16 * 1024)
+        } finally {
+            conn.disconnect()
+        }
         val o = JSONObject(body)
         if (!o.optBoolean("success", false)) return null
         GeoInfo(
@@ -69,11 +163,17 @@ class AppRepository(private val context: Context) {
     }.getOrNull()
 
     private fun fetchGeoJs(ip: String): GeoInfo? = runCatching {
-        val conn = (URL("https://get.geojs.io/v1/ip/geo/$ip.json").openConnection() as HttpURLConnection).apply {
+        val url = if (ip.isBlank()) "https://get.geojs.io/v1/ip/geo.json" else "https://get.geojs.io/v1/ip/geo/$ip.json"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             connectTimeout = 3500; readTimeout = 3500
         }
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
+        val body = try {
+            if (conn.responseCode != 200) return null
+            readLimitedUtf8(conn.inputStream, 16 * 1024)
+        } finally {
+            conn.disconnect()
+        }
         val o = JSONObject(body)
         val code = o.optString("country_code").uppercase()
         if (code.isEmpty()) return null
@@ -106,13 +206,17 @@ class AppRepository(private val context: Context) {
         for ((k, v) in map) {
             root.put(k, JSONObject().put("c", v.country).put("cc", v.countryCode).put("city", v.city).put("lat", v.lat).put("lon", v.lon))
         }
-        geoFile.writeText(root.toString())
+        val tmp = File(context.filesDir, "geoip-cache.json.tmp")
+        tmp.writeText(root.toString())
+        tmp.renameTo(geoFile)
     }
 
     fun update(transform: (AppState) -> AppState) {
-        val next = transform(_state.value)
-        _state.value = next
-        save(next)
+        synchronized(stateLock) {
+            val next = transform(_state.value)
+            _state.value = next
+            save(next)
+        }
     }
 
     fun addProfilesFromText(text: String): Pair<Int, Int> {
@@ -204,6 +308,7 @@ class AppRepository(private val context: Context) {
         if (parsed.isEmpty()) error("В подписке не найдено поддерживаемых серверов")
 
         update { s ->
+            if (s.subscriptions.none { it.id == subId }) return@update s
             val prevByExact = mutableMapOf<String, Profile>()
             val prevByOut = mutableMapOf<String, MutableList<Profile>>()
             for (p in s.profiles) {
@@ -245,45 +350,37 @@ class AppRepository(private val context: Context) {
     }
 
     suspend fun pingProfile(profile: Profile): String = withContext(Dispatchers.IO) {
-        _pings.value = _pings.value + (profile.id to "…")
-        val result = runCatching {
-            // 1. If VPN is running, prefer real end-to-end proxy delay via sing-box Clash API (works for UDP/Hysteria2 & TCP)
-            if (com.routepanel.android.vpn.RoutePanelVpnService.runtime.value.connected) {
-                val clashMs = runCatching {
-                    val tag = java.net.URLEncoder.encode("node-${profile.id}", "UTF-8")
-                    val conn = (URL("http://127.0.0.1:9090/proxies/$tag/delay?url=https://www.gstatic.com/generate_204&timeout=4000").openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 2000
-                        readTimeout = 4500
-                    }
-                    val code = conn.responseCode
-                    val body = if (code in 200..299) conn.inputStream.bufferedReader().use { it.readText() } else ""
-                    conn.disconnect()
-                    if (code in 200..299) JSONObject(body).optInt("delay", 0) else 0
-                }.getOrDefault(0)
-                if (clashMs > 0) return@runCatching "$clashMs мс"
-            }
-
-            // 2. For UDP protocols (Hysteria2 / WireGuard) when disconnected, TCP port is usually closed -> use ICMP reachability
-            val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard")
-            if (isUdpProto) {
-                val start = System.currentTimeMillis()
-                val ok = java.net.InetAddress.getByName(profile.server).isReachable(2500)
-                if (ok) {
-                    val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
-                    return@runCatching "$ms мс"
+        pingSem.withPermit {
+            _pings.value = _pings.value + (profile.id to "…")
+            val result = runCatching {
+                // 1. If VPN is running, prefer real end-to-end proxy delay via sing-box Clash API (works for UDP/Hysteria2 & TCP)
+                if (com.routepanel.android.vpn.RoutePanelVpnService.runtime.value.connected) {
+                    val clashMs = com.routepanel.android.vpn.RoutePanelVpnService.measureProxyDelay("node-${profile.id}")
+                    if (clashMs > 0) return@runCatching "$clashMs мс"
                 }
-            }
 
-            // 3. Standard TCP connect ping
-            val start = System.currentTimeMillis()
-            Socket().use { sock ->
-                sock.connect(InetSocketAddress(profile.server, profile.serverPort), 3000)
-            }
-            val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
-            "$ms мс"
-        }.getOrDefault("ошибка")
-        _pings.value = _pings.value + (profile.id to result)
-        result
+                // 2. For UDP protocols (Hysteria2 / WireGuard) when disconnected, TCP port is usually closed -> use ICMP reachability
+                val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard")
+                if (isUdpProto) {
+                    val start = System.currentTimeMillis()
+                    val ok = InetAddress.getByName(profile.server).isReachable(2500)
+                    if (ok) {
+                        val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
+                        return@runCatching "$ms мс"
+                    }
+                }
+
+                // 3. Standard TCP connect ping
+                val start = System.currentTimeMillis()
+                Socket().use { sock ->
+                    sock.connect(InetSocketAddress(profile.server, profile.serverPort), 3000)
+                }
+                val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
+                "$ms мс"
+            }.getOrDefault("ошибка")
+            _pings.value = _pings.value + (profile.id to result)
+            result
+        }
     }
 
     fun exportBackupJson(): String {
@@ -424,11 +521,12 @@ class AppRepository(private val context: Context) {
             p.name.contains("Обновите подписку", ignoreCase = true)
     }
 
-    private fun fetchSubscriptionProfiles(urlStr: String): Pair<List<Profile>, String> {
+    private suspend fun fetchSubscriptionProfiles(urlStr: String): Pair<List<Profile>, String> {
         val agents = listOf("Happ/2.5.0", "HiddifyNext/2.5.7", "v2rayNG/1.9.16", "Shadowrocket/2100")
         var fallback: Pair<List<Profile>, String>? = null
         var lastError: Throwable? = null
         for (ua in agents) {
+            currentCoroutineContext().ensureActive()
             try {
                 val (body, usage) = fetchUrl(urlStr, ua)
                 val (parsed, _) = ProfileParser.parseMany(body)
@@ -439,6 +537,8 @@ class AppRepository(private val context: Context) {
                     }
                     if (fallback == null) fallback = parsed to usage
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 lastError = e
             }
@@ -453,7 +553,8 @@ class AppRepository(private val context: Context) {
         val osVer = Build.VERSION.RELEASE?.ifBlank { "14" } ?: "14"
         var current = urlStr
         for (redirect in 0..4) {
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+            val targetUrl = validateRemoteUrl(current)
+            val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 10000
                 readTimeout = 15000
@@ -464,22 +565,23 @@ class AppRepository(private val context: Context) {
                 setRequestProperty("x-device-model", model)
                 setRequestProperty("Accept", "*/*")
             }
-            val code = conn.responseCode
-            if (code in listOf(301, 302, 303, 307, 308)) {
-                val loc = conn.getHeaderField("Location")
+            try {
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location")
+                    if (loc.isNullOrBlank()) error("Пустой редирект от сервера подписки")
+                    current = URL(targetUrl, loc).toString()
+                    continue
+                }
+                if (code !in 200..299) {
+                    error("Сервер подписки вернул HTTP $code")
+                }
+                val body = readLimitedUtf8(conn.inputStream, 8 * 1024 * 1024)
+                val usage = conn.getHeaderField("Subscription-Userinfo") ?: ""
+                return body to usage
+            } finally {
                 conn.disconnect()
-                if (loc.isNullOrBlank()) error("Пустой редирект от сервера подписки")
-                current = URL(URL(current), loc).toString()
-                continue
             }
-            if (code !in 200..299) {
-                conn.disconnect()
-                error("Сервер подписки вернул HTTP $code")
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val usage = conn.getHeaderField("Subscription-Userinfo") ?: ""
-            conn.disconnect()
-            return body to usage
         }
         error("Слишком много перенаправлений от сервера подписки")
     }
@@ -533,6 +635,7 @@ class AppRepository(private val context: Context) {
                 mode = root.optString("mode", "rules"),
                 theme = root.optString("theme", "dark"),
                 appIcon = root.optString("appIcon", "dark"),
+                speedUnit = root.optString("speedUnit", "bytes").let { if (it == "bits") "bits" else "bytes" },
                 subUpdateHours = root.optInt("subUpdateHours", 0),
                 appFilterMode = root.optString("appFilterMode", "all"),
                 selectedApps = apps,
@@ -548,6 +651,7 @@ class AppRepository(private val context: Context) {
             .put("mode", s.mode)
             .put("theme", s.theme)
             .put("appIcon", s.appIcon)
+            .put("speedUnit", s.speedUnit)
             .put("subUpdateHours", s.subUpdateHours)
             .put("appFilterMode", s.appFilterMode)
             .put("selectedApps", JSONArray(s.selectedApps))

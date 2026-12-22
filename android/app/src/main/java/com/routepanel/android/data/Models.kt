@@ -75,6 +75,7 @@ data class AppState(
     val mode: String = "rules", // "rules" | "proxy" | "direct"
     val theme: String = "dark", // "dark" | "light"
     val appIcon: String = "dark", // "dark" | "light" | "blue" | "metal"
+    val speedUnit: String = "bytes", // "bytes" | "bits"
     val subUpdateHours: Int = 0,
     val appFilterMode: String = "all", // "all" | "bypass" | "only"
     val selectedApps: List<String> = emptyList(),

@@ -181,7 +181,7 @@ func (app *application) startEngine(ctx context.Context, s state) (*engine, erro
 		compiled.addHealthChecks(e.healthPort, e.secret)
 	}
 	if _, err := os.Stat(app.binary); err != nil {
-		return nil, fmt.Errorf("рядом с RoutePanel не найден sing-box")
+		return nil, fmt.Errorf("рядом с Rift не найден sing-box")
 	}
 	e.dir, err = os.MkdirTemp(filepath.Join(app.dir), "core-")
 	if err != nil {
@@ -633,6 +633,13 @@ func tcpPingProfile(ctx context.Context, p profile) (int, error) {
 }
 
 func icmpPingHost(ctx context.Context, host string) (int, error) {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" || strings.HasPrefix(host, "-") || strings.HasPrefix(host, "/") {
+		return 0, errors.New("некорректный хост")
+	}
+	if _, err := netip.ParseAddr(host); err != nil && !validHostName(host) {
+		return 0, errors.New("некорректный хост")
+	}
 	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	start := time.Now()
@@ -737,7 +744,7 @@ func (e *engine) speedTest(ctx context.Context) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "RoutePanel/0.1")
+	req.Header.Set("User-Agent", "Rift/0.1")
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {

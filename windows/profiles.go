@@ -145,6 +145,9 @@ func parseProfile(raw string) (profile, error) {
 		if query.Get("security") != "" && !contains([]string{"none", "tls", "reality"}, query.Get("security")) {
 			return result, fmt.Errorf("неподдерживаемый тип защиты")
 		}
+		if query.Get("security") == "reality" && strings.TrimSpace(query.Get("pbk")) == "" {
+			return result, fmt.Errorf("для Reality требуется параметр pbk")
+		}
 		if tls := tlsConfig(query, parsed.Hostname(), parsed.Scheme != "vless"); tls != nil {
 			server["tls"] = tls
 		}
@@ -310,7 +313,7 @@ func parseVMess(value string) (profile, bool) {
 		security = "auto"
 	}
 	server["security"] = security
-	if alterID, err := strconv.Atoi(get("aid")); err == nil {
+	if alterID, err := strconv.Atoi(get("aid")); err == nil && alterID >= 0 && alterID <= 65535 {
 		server["alter_id"] = alterID
 	}
 	query := url.Values{}
@@ -363,10 +366,12 @@ func parseShadowsocks(value string) (profile, bool) {
 	}
 	server, err := serverFields(host, port)
 	method, password, ok := strings.Cut(user, ":")
-	if err != nil || !ok || method == "" || password == "" {
+	methodLower := strings.ToLower(strings.TrimSpace(method))
+	if err != nil || !ok || methodLower == "" || methodLower == "none" || methodLower == "plain" ||
+		strings.ContainsAny(method, " \t\r\n") || password == "" {
 		return profile{}, false
 	}
-	server["type"], server["method"], server["password"] = "shadowsocks", method, password
+	server["type"], server["method"], server["password"] = "shadowsocks", strings.TrimSpace(method), password
 	query, err := url.ParseQuery(options)
 	if err != nil {
 		return profile{}, false
@@ -440,6 +445,9 @@ func parseWireGuardURL(raw string) (profile, error) {
 			}
 		}
 		addrs = append(addrs, a)
+	}
+	if len(addrs) == 0 {
+		return profile{}, fmt.Errorf("в ссылке WireGuard не указан корректный address")
 	}
 	server["type"] = "wireguard"
 	server["private_key"] = privKey
@@ -517,6 +525,9 @@ func parseWireGuardConf(text string) (profile, bool) {
 			}
 		}
 		addrs = append(addrs, a)
+	}
+	if len(addrs) == 0 {
+		return profile{}, false
 	}
 	server["type"] = "wireguard"
 	server["private_key"] = priv
@@ -630,21 +641,26 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 		user, _ := users[0].(object)
 		host = asStr(vnext, "address")
 		port = asInt(vnext["port"], 443)
-		if host == "" {
+		uuid := asStr(user, "id")
+		srvFields, err := serverFields(host, strconv.Itoa(port))
+		if err != nil || uuid == "" {
 			return profile{}, false
 		}
 		sb["type"] = "vless"
-		sb["server"] = host
-		sb["server_port"] = port
-		sb["uuid"] = asStr(user, "id")
+		sb["server"] = srvFields["server"]
+		sb["server_port"] = srvFields["server_port"]
+		sb["uuid"] = uuid
 		if flow := asStr(user, "flow"); flow != "" {
 			sb["flow"] = flow
 		}
-		applyXrayStreamToSingBox(sb, stream, host)
+		if !applyXrayStreamToSingBox(sb, stream, host) {
+			return profile{}, false
+		}
 	case "hysteria", "hysteria2":
 		host = asStr(settings, "address")
 		port = asInt(settings["port"], 443)
-		if host == "" {
+		srvFields, err := serverFields(host, strconv.Itoa(port))
+		if err != nil {
 			return profile{}, false
 		}
 		hySettings, _ := stream["hysteriaSettings"].(object)
@@ -656,8 +672,8 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 			return profile{}, false
 		}
 		sb["type"] = "hysteria2"
-		sb["server"] = host
-		sb["server_port"] = port
+		sb["server"] = srvFields["server"]
+		sb["server_port"] = srvFields["server_port"]
 		sb["password"] = auth
 		tlsObj, _ := stream["tlsSettings"].(object)
 		sni := asStr(tlsObj, "serverName")
@@ -676,14 +692,10 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 				tls["alpn"] = alpn
 			}
 		}
-		insecure := true
 		if rawIns, exists := tlsObj["allowInsecure"]; exists {
-			if b, ok := rawIns.(bool); ok {
-				insecure = b
+			if b, ok := rawIns.(bool); ok && b {
+				tls["insecure"] = true
 			}
-		}
-		if insecure {
-			tls["insecure"] = true
 		}
 		sb["tls"] = tls
 	case "trojan":
@@ -694,14 +706,18 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 		srv, _ := srvs[0].(object)
 		host = asStr(srv, "address")
 		port = asInt(srv["port"], 443)
-		if host == "" {
+		password := asStr(srv, "password")
+		srvFields, err := serverFields(host, strconv.Itoa(port))
+		if err != nil || password == "" {
 			return profile{}, false
 		}
 		sb["type"] = "trojan"
-		sb["server"] = host
-		sb["server_port"] = port
-		sb["password"] = asStr(srv, "password")
-		applyXrayStreamToSingBox(sb, stream, host)
+		sb["server"] = srvFields["server"]
+		sb["server_port"] = srvFields["server_port"]
+		sb["password"] = password
+		if !applyXrayStreamToSingBox(sb, stream, host) {
+			return profile{}, false
+		}
 	case "vmess":
 		vnextList, _ := settings["vnext"].([]any)
 		if len(vnextList) == 0 {
@@ -715,7 +731,9 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 		user, _ := users[0].(object)
 		host = asStr(vnext, "address")
 		port = asInt(vnext["port"], 443)
-		if host == "" {
+		uuid := asStr(user, "id")
+		srvFields, err := serverFields(host, strconv.Itoa(port))
+		if err != nil || uuid == "" {
 			return profile{}, false
 		}
 		sec := asStr(user, "security")
@@ -723,12 +741,14 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 			sec = "auto"
 		}
 		sb["type"] = "vmess"
-		sb["server"] = host
-		sb["server_port"] = port
-		sb["uuid"] = asStr(user, "id")
+		sb["server"] = srvFields["server"]
+		sb["server_port"] = srvFields["server_port"]
+		sb["uuid"] = uuid
 		sb["security"] = sec
 		sb["alter_id"] = asInt(user["alterId"], 0)
-		applyXrayStreamToSingBox(sb, stream, host)
+		if !applyXrayStreamToSingBox(sb, stream, host) {
+			return profile{}, false
+		}
 	case "shadowsocks":
 		srvs, _ := settings["servers"].([]any)
 		if len(srvs) == 0 {
@@ -737,14 +757,18 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 		srv, _ := srvs[0].(object)
 		host = asStr(srv, "address")
 		port = asInt(srv["port"], 443)
-		if host == "" {
+		method := asStr(srv, "method")
+		methodLower := strings.ToLower(method)
+		password := asStr(srv, "password")
+		srvFields, err := serverFields(host, strconv.Itoa(port))
+		if err != nil || methodLower == "" || methodLower == "none" || methodLower == "plain" || password == "" {
 			return profile{}, false
 		}
 		sb["type"] = "shadowsocks"
-		sb["server"] = host
-		sb["server_port"] = port
-		sb["method"] = asStr(srv, "method")
-		sb["password"] = asStr(srv, "password")
+		sb["server"] = srvFields["server"]
+		sb["server_port"] = srvFields["server_port"]
+		sb["method"] = method
+		sb["password"] = password
 	default:
 		return profile{}, false
 	}
@@ -756,9 +780,9 @@ func convertXrayOutbound(ob object, remarks string) (profile, bool) {
 	return newProfile(name, sb), true
 }
 
-func applyXrayStreamToSingBox(sb object, stream object, defaultHost string) {
+func applyXrayStreamToSingBox(sb object, stream object, defaultHost string) bool {
 	if stream == nil {
-		return
+		return true
 	}
 	asStr := func(m object, key string) string {
 		if m == nil {
@@ -770,6 +794,10 @@ func applyXrayStreamToSingBox(sb object, stream object, defaultHost string) {
 	switch strings.ToLower(asStr(stream, "security")) {
 	case "reality":
 		rs, _ := stream["realitySettings"].(object)
+		pbk := asStr(rs, "publicKey")
+		if pbk == "" {
+			return false
+		}
 		sni := asStr(rs, "serverName")
 		if sni == "" {
 			sni = defaultHost
@@ -778,10 +806,7 @@ func applyXrayStreamToSingBox(sb object, stream object, defaultHost string) {
 		if fp == "" {
 			fp = "chrome"
 		}
-		reality := object{"enabled": true}
-		if pbk := asStr(rs, "publicKey"); pbk != "" {
-			reality["public_key"] = pbk
-		}
+		reality := object{"enabled": true, "public_key": pbk}
 		if sid := asStr(rs, "shortId"); sid != "" {
 			reality["short_id"] = sid
 		}
@@ -851,6 +876,7 @@ func applyXrayStreamToSingBox(sb object, stream object, defaultHost string) {
 		}
 		sb["transport"] = tr
 	}
+	return true
 }
 
 func parseShadowrocketVLESS(raw string) (profile, error) {

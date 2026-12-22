@@ -193,6 +193,7 @@ object ConfManager {
         cacheDbPath: String
     ): JSONObject {
         val outbounds = JSONArray()
+        val endpoints = JSONArray()
         outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
 
         val tagByName = mutableMapOf(
@@ -206,16 +207,36 @@ object ConfManager {
 
         for (p in state.profiles) {
             val tag = "node-${p.id}"
-            val ob = JSONObject(p.outboundJson)
-            ob.put("tag", tag)
-            // Mobile LTE/5G networks often drop TCP Fast Open SYN+data packets
-            ob.remove("tcp_fast_open")
-            if (ob.optString("type") in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls")) {
-                if (!ob.has("connect_timeout")) ob.put("connect_timeout", "15s")
-                if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
-                if (!ob.has("tcp_keep_alive_interval")) ob.put("tcp_keep_alive_interval", "15s")
+            val ob = runCatching { JSONObject(p.outboundJson) }.getOrNull() ?: continue
+            if (ob.optString("type").equals("wireguard", ignoreCase = true)) {
+                val peer = JSONObject()
+                    .put("address", ob.optString("server"))
+                    .put("port", ob.optInt("server_port", 51820))
+                    .put("public_key", ob.optString("peer_public_key"))
+                    .put("allowed_ips", JSONArray().put("0.0.0.0/0").put("::/0"))
+                if (ob.has("pre_shared_key") && ob.optString("pre_shared_key").isNotEmpty()) {
+                    peer.put("pre_shared_key", ob.optString("pre_shared_key"))
+                }
+                if (ob.has("reserved")) peer.put("reserved", ob.get("reserved"))
+                val ep = JSONObject()
+                    .put("type", "wireguard")
+                    .put("tag", tag)
+                    .put("address", ob.opt("address") ?: JSONArray())
+                    .put("private_key", ob.optString("private_key"))
+                    .put("peers", JSONArray().put(peer))
+                if (ob.has("mtu")) ep.put("mtu", ob.optInt("mtu", 1280))
+                endpoints.put(ep)
+            } else {
+                ob.put("tag", tag)
+                // Mobile LTE/5G networks often drop TCP Fast Open SYN+data packets
+                ob.remove("tcp_fast_open")
+                if (ob.optString("type") in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive")) {
+                    if (!ob.has("connect_timeout")) ob.put("connect_timeout", "15s")
+                    if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
+                    if (!ob.has("tcp_keep_alive_interval")) ob.put("tcp_keep_alive_interval", "15s")
+                }
+                outbounds.put(ob)
             }
-            outbounds.put(ob)
             allNodeTags.add(tag)
             tagByName[p.id] = tag
             tagByName.putIfAbsent(p.name, tag)
@@ -339,13 +360,15 @@ object ConfManager {
             .put("clash_api", JSONObject().put("external_controller", "127.0.0.1:$apiPort").put("secret", apiSecret))
             .put("cache_file", JSONObject().put("enabled", true).put("path", cacheDbPath))
 
-        return JSONObject()
+        val root = JSONObject()
             .put("log", JSONObject().put("level", "warn").put("timestamp", true))
             .put("dns", dns)
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)
             .put("route", route)
             .put("experimental", experimental)
+        if (endpoints.length() > 0) root.put("endpoints", endpoints)
+        return root
     }
 
     private fun buildSingBoxRule(entry: RuleEntry, tag: String): JSONObject? {

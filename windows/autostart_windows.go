@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	autoStartKeyPath   = `Software\Microsoft\Windows\CurrentVersion\Run`
-	autoStartValueName = "RoutePanel"
-	autoStartTaskName  = "RoutePanelAutoStart"
+	autoStartKeyPath         = `Software\Microsoft\Windows\CurrentVersion\Run`
+	autoStartValueName       = "Rift"
+	legacyAutoStartValueName = "RoutePanel"
+	autoStartTaskName        = "RiftAutoStart"
+	legacyAutoStartTaskName  = "RoutePanelAutoStart"
 )
 
 func openAutoStartKey(access uint32) (syscall.Handle, error) {
@@ -32,10 +34,14 @@ func openAutoStartKey(access uint32) (syscall.Handle, error) {
 	return key, err
 }
 
-func hasScheduledTask() bool {
-	cmd := exec.Command("schtasks.exe", "/Query", "/TN", autoStartTaskName)
+func hasScheduledTaskByName(name string) bool {
+	cmd := exec.Command("schtasks.exe", "/Query", "/TN", name)
 	prepareCore(cmd)
 	return cmd.Run() == nil
+}
+
+func hasScheduledTask() bool {
+	return hasScheduledTaskByName(autoStartTaskName) || hasScheduledTaskByName(legacyAutoStartTaskName)
 }
 
 func getAutoStart() bool {
@@ -48,10 +54,12 @@ func removeLegacyRunKey() {
 		return
 	}
 	defer syscall.RegCloseKey(key)
-	field, _ := syscall.UTF16PtrFromString(autoStartValueName)
-	r1, _, _ := deleteProxyValue.Call(uintptr(key), uintptr(unsafe.Pointer(field)))
-	if r1 != 0 && !errors.Is(syscall.Errno(r1), syscall.ERROR_FILE_NOT_FOUND) {
-		return
+	for _, name := range []string{autoStartValueName, legacyAutoStartValueName} {
+		field, _ := syscall.UTF16PtrFromString(name)
+		r1, _, _ := deleteProxyValue.Call(uintptr(key), uintptr(unsafe.Pointer(field)))
+		if r1 != 0 && !errors.Is(syscall.Errno(r1), syscall.ERROR_FILE_NOT_FOUND) {
+			continue
+		}
 	}
 }
 
@@ -138,23 +146,28 @@ func setAutoStart(enabled bool) error {
 		if !hasScheduledTask() {
 			return nil
 		}
-		if isAdmin() {
-			delCmd := exec.Command("schtasks.exe", "/Delete", "/TN", autoStartTaskName, "/F")
-			prepareCore(delCmd)
-			if out, err := delCmd.CombinedOutput(); err != nil {
-				log.Printf("autostart: failed to delete scheduled task: %v (%s)", err, strings.TrimSpace(string(out)))
-				return fmt.Errorf("не удалось удалить задачу автозапуска: %w", err)
+		for _, taskName := range []string{autoStartTaskName, legacyAutoStartTaskName} {
+			if !hasScheduledTaskByName(taskName) {
+				continue
 			}
-			return nil
-		}
-		exitCode, err := runElevated("schtasks.exe", fmt.Sprintf(`/Delete /TN "%s" /F`, autoStartTaskName), "", 0, true)
-		if err != nil {
-			log.Printf("autostart: elevated delete rejected/failed: %v", err)
-			return fmt.Errorf("для отключения автозапуска требуются права администратора (подтвердите запрос UAC)")
-		}
-		if exitCode != 0 && hasScheduledTask() {
-			log.Printf("autostart: elevated delete exited with code %d", exitCode)
-			return fmt.Errorf("не удалось удалить задачу автозапуска (код %d)", exitCode)
+			if isAdmin() {
+				delCmd := exec.Command("schtasks.exe", "/Delete", "/TN", taskName, "/F")
+				prepareCore(delCmd)
+				if out, err := delCmd.CombinedOutput(); err != nil {
+					log.Printf("autostart: failed to delete scheduled task %s: %v (%s)", taskName, err, strings.TrimSpace(string(out)))
+					return fmt.Errorf("не удалось удалить задачу автозапуска: %w", err)
+				}
+			} else {
+				exitCode, err := runElevated("schtasks.exe", fmt.Sprintf(`/Delete /TN "%s" /F`, taskName), "", 0, true)
+				if err != nil {
+					log.Printf("autostart: elevated delete rejected/failed: %v", err)
+					return fmt.Errorf("для отключения автозапуска требуются права администратора (подтвердите запрос UAC)")
+				}
+				if exitCode != 0 && hasScheduledTaskByName(taskName) {
+					log.Printf("autostart: elevated delete exited with code %d", exitCode)
+					return fmt.Errorf("не удалось удалить задачу автозапуска (код %d)", exitCode)
+				}
+			}
 		}
 		return nil
 	}
@@ -169,7 +182,7 @@ func setAutoStart(enabled bool) error {
 	}
 	workDir := filepath.Dir(exe)
 
-	xmlFile, err := os.CreateTemp("", "routepanel-autostart-*.xml")
+	xmlFile, err := os.CreateTemp("", "rift-autostart-*.xml")
 	if err != nil {
 		log.Printf("autostart: failed to create temp XML: %v", err)
 		return fmt.Errorf("не удалось подготовить задачу автозапуска: %w", err)
@@ -206,9 +219,17 @@ func setAutoStart(enabled bool) error {
 		}
 	}
 
-	if !hasScheduledTask() {
+	if !hasScheduledTaskByName(autoStartTaskName) {
 		log.Printf("autostart: task %s not found after creation", autoStartTaskName)
 		return fmt.Errorf("задача автозапуска не появилась в планировщике Windows")
+	}
+	// Clean up legacy RoutePanelAutoStart task if present so it does not duplicate autostart
+	if hasScheduledTaskByName(legacyAutoStartTaskName) {
+		if isAdmin() {
+			delCmd := exec.Command("schtasks.exe", "/Delete", "/TN", legacyAutoStartTaskName, "/F")
+			prepareCore(delCmd)
+			_ = delCmd.Run()
+		}
 	}
 	return nil
 }
@@ -227,11 +248,11 @@ func createDesktopShortcut() error {
 	ps := fmt.Sprintf(
 		"$ws = New-Object -ComObject WScript.Shell; "+
 			"$desk = [Environment]::GetFolderPath('Desktop'); "+
-			"$lnk = $ws.CreateShortcut((Join-Path $desk 'RoutePanel.lnk')); "+
+			"$lnk = $ws.CreateShortcut((Join-Path $desk 'Rift.lnk')); "+
 			"$lnk.TargetPath = '%s'; "+
 			"$lnk.WorkingDirectory = '%s'; "+
 			"$lnk.IconLocation = '%s,0'; "+
-			"$lnk.Description = 'RoutePanel'; "+
+			"$lnk.Description = 'Rift'; "+
 			"$lnk.Save()",
 		esc(exe), esc(workDir), esc(exe),
 	)

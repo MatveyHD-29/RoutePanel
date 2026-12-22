@@ -126,14 +126,14 @@ func (ui *nativeUI) setStatus(status string) {
 	if !ok {
 		return
 	}
-	tipText := "RoutePanel"
+	tipText := "Rift"
 	switch status {
 	case "connecting":
-		tipText = "RoutePanel — Подключение…"
+		tipText = "Rift — Подключение…"
 	case "connected":
-		tipText = "RoutePanel — Подключено"
+		tipText = "Rift — Подключено"
 	case "error":
-		tipText = "RoutePanel — Ошибка"
+		tipText = "Rift — Ошибка"
 	}
 	ui.wv.Dispatch(func() {
 		if ui.taskbar == nil {
@@ -291,7 +291,7 @@ func (ui *nativeUI) showTrayMenu(owner uintptr) {
 	}
 	defer destroyMenu.Call(menu)
 
-	openText, _ := syscall.UTF16PtrFromString("Открыть RoutePanel")
+	openText, _ := syscall.UTF16PtrFromString("Открыть Rift")
 	quitText, _ := syscall.UTF16PtrFromString("Выход")
 	appendMenuW.Call(menu, mfString, trayCmdOpen, uintptr(unsafe.Pointer(openText)))
 	appendMenuW.Call(menu, mfSeparator, 0, 0)
@@ -333,7 +333,7 @@ func (ui *nativeUI) setupTray() {
 	nid.UFlags = nifMsg | nifIcon | nifTip
 	nid.UCallbackMessage = wmAppTray
 	nid.HIcon = ui.hIcon
-	tip, _ := syscall.UTF16FromString("RoutePanel")
+	tip, _ := syscall.UTF16FromString("Rift")
 	copy(nid.SzTip[:], tip)
 	shellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 }
@@ -378,7 +378,7 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 		AutoFocus: true,
 		DataPath:  filepath.Join(app.dir, "webview2"),
 		WindowOptions: webview2.WindowOptions{
-			Title:  "RoutePanel",
+			Title:  "Rift",
 			Width:  uint(width),
 			Height: uint(height),
 			Center: true,
