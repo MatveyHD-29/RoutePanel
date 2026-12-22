@@ -329,7 +329,7 @@ func pickSaveFile(defaultName string) (string, bool, error) {
 	filter = append(filter, utf16Zero("Все файлы (*.*)")...)
 	filter = append(filter, utf16Zero("*.*")...)
 	filter = append(filter, 0)
-	title, _ := syscall.UTF16PtrFromString("Сохранить резервную копию RoutePanel")
+	title, _ := syscall.UTF16PtrFromString("Сохранить резервную копию Rift")
 	defExt, _ := syscall.UTF16PtrFromString("json")
 
 	const (
@@ -360,7 +360,7 @@ func pickOpenFile() (string, bool, error) {
 	filter = append(filter, utf16Zero("Все файлы (*.*)")...)
 	filter = append(filter, utf16Zero("*.*")...)
 	filter = append(filter, 0)
-	title, _ := syscall.UTF16PtrFromString("Выберите файл резервной копии RoutePanel")
+	title, _ := syscall.UTF16PtrFromString("Выберите файл резервной копии Rift")
 
 	const (
 		ofnNoChangeDir   = 0x00000008

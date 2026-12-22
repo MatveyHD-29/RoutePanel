@@ -328,25 +328,27 @@ function trashSvgIcon() {
 function iconPicker(initial = "globe") {
   const wrap = element("div", undefined, "icon-dropdown");
   let currentVal = groupIconLabels[initial] ? initial : "globe";
-  let isOpen = false;
+  let hoverVal = "";
 
-  const triggerIcon = element("span", undefined, "icon-dd-ico");
-  const triggerLabel = element("span", groupIconLabels[currentVal], "icon-dd-label");
-  const trigger = children(
-    element("button", undefined, "icon-dd-trigger"),
-    triggerIcon,
-    triggerLabel,
-    element("span", "▾", "icon-dd-chev")
+  const previewIcon = element("span", undefined, "icon-dd-ico");
+  const previewLabel = element("span", groupIconLabels[currentVal], "icon-dd-label");
+  const head = children(
+    element("div", undefined, "icon-picker-head"),
+    previewIcon,
+    previewLabel
   );
-  trigger.type = "button";
-  const menu = element("div", undefined, "icon-dd-menu");
-  menu.hidden = true;
+  const grid = element("div", undefined, "icon-picker-grid");
+  grid.setAttribute("role", "listbox");
+  grid.setAttribute("aria-label", "Выбор иконки");
 
-  function syncTrigger() {
-    triggerIcon.replaceChildren(groupIconSvg(currentVal));
-    triggerLabel.textContent = groupIconLabels[currentVal] || "Общее";
-    for (const item of menu.querySelectorAll(".icon-dd-item")) {
-      item.classList.toggle("active", item.dataset.key === currentVal);
+  function syncPicker() {
+    const shownKey = hoverVal || currentVal;
+    previewIcon.replaceChildren(groupIconSvg(shownKey));
+    previewLabel.textContent = groupIconLabels[shownKey] || "Общее";
+    for (const item of grid.querySelectorAll(".icon-dd-item")) {
+      const active = item.dataset.key === currentVal;
+      item.classList.toggle("active", active);
+      item.setAttribute("aria-selected", String(active));
     }
   }
 
@@ -354,51 +356,317 @@ function iconPicker(initial = "globe") {
     get() { return currentVal; },
     set(v) {
       currentVal = groupIconLabels[v] ? v : "globe";
-      syncTrigger();
+      syncPicker();
     }
   });
 
   for (const [key, label] of Object.entries(groupIconLabels)) {
     const item = children(
       element("button", undefined, "icon-dd-item" + (key === currentVal ? " active" : "")),
-      groupIconSvg(key),
-      element("span", label)
+      groupIconSvg(key)
     );
     item.type = "button";
     item.dataset.key = key;
+    item.title = label;
+    item.setAttribute("aria-label", label);
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", String(key === currentVal));
+    item.addEventListener("pointerenter", () => {
+      hoverVal = key;
+      syncPicker();
+    });
+    item.addEventListener("focus", () => {
+      hoverVal = key;
+      syncPicker();
+    });
     item.addEventListener("click", () => {
       currentVal = key;
-      syncTrigger();
-      isOpen = false;
-      menu.hidden = true;
+      hoverVal = "";
+      syncPicker();
     });
-    menu.append(item);
+    grid.append(item);
   }
-
-  trigger.addEventListener("click", e => {
-    e.stopPropagation();
-    isOpen = !isOpen;
-    menu.hidden = !isOpen;
+  grid.addEventListener("pointerleave", () => {
+    hoverVal = "";
+    syncPicker();
   });
-  document.addEventListener("click", () => {
-    if (isOpen) {
-      isOpen = false;
-      menu.hidden = true;
+  grid.addEventListener("focusout", (e) => {
+    if (!grid.contains(e.relatedTarget)) {
+      hoverVal = "";
+      syncPicker();
     }
   });
 
-  syncTrigger();
-  wrap.append(trigger, menu);
+  const box = children(element("div", undefined, "icon-picker-box"), head, grid);
+  syncPicker();
+  wrap.append(box);
   return wrap;
 }
 
 const collapsedSubs = new Set((() => {
-  try { return JSON.parse(localStorage.getItem("rp-collapsed-subs") || "[]"); } catch { return []; }
+  try {
+    const parsed = JSON.parse(localStorage.getItem("rp-collapsed-subs") || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
 })());
 function saveCollapsedSubs() {
   try { localStorage.setItem("rp-collapsed-subs", JSON.stringify([...collapsedSubs])); } catch {}
 }
+const SUB_SCAN_MS = 220;
+const SUB_SETTLE_MS = 140;
+const SUB_STAGGER_CAP = 8;
+const SUB_STAGGER_STEP_MS = 16;
+const SUB_SOFT_STEP_MS = 12;
+const SUB_FX_CLEANUP_MS = SUB_STAGGER_CAP * SUB_STAGGER_STEP_MS + 200;
+const SUB_REFRESH_FAILSAFE_MS = 25000;
+let subRefreshSeq = 0;
+const refreshingSubs = new Set();
+const subRefreshIds = new Map();
+const subSectionEls = new Map();
+const subRefreshBtns = new Map();
+const subActiveCardEls = new Map();
+const subCleanTimers = new Map();
+const pendingSubFx = new Map();
+const expandingSubs = new Set();
+
+function prefersReducedMotion() {
+  return Boolean(
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+function subProfileSig(p) {
+  const geo = geoForProfile(p);
+  return [
+    p.name || "",
+    p.outbound?.type || "",
+    p.outbound?.server || "",
+    p.outbound?.server_port || "",
+    geo?.country || "",
+    geo?.city || "",
+    delays.get(p.id) || ""
+  ].join("|");
+}
+function snapshotSubProfiles(subId) {
+  const map = new Map();
+  const list = model.settings?.profiles || [];
+  for (const p of list) {
+    if (p.source === subId) map.set(p.id, subProfileSig(p));
+  }
+  return map;
+}
+function pickVisibleSubCards(cards, listEl) {
+  if (!cards.length) return [];
+  const winH = typeof window !== "undefined" && typeof window.innerHeight === "number" ? window.innerHeight : 900;
+  let boundTop = 0;
+  let boundBottom = winH;
+  const scrollEl = (listEl && typeof listEl.closest === "function" && listEl.closest(".scroll-pane")) || listEl;
+  if (scrollEl && typeof scrollEl.getBoundingClientRect === "function") {
+    const lr = scrollEl.getBoundingClientRect();
+    if (lr && lr.height > 0) {
+      boundTop = Math.max(0, lr.top - 24);
+      boundBottom = Math.min(winH, lr.bottom + 24);
+    }
+  }
+  const visible = [];
+  let hasMeasured = false;
+  for (const card of cards) {
+    if (typeof card.getBoundingClientRect !== "function") break;
+    const r = card.getBoundingClientRect();
+    if (!r || r.height <= 0) continue;
+    hasMeasured = true;
+    if (r.bottom >= boundTop && r.top <= boundBottom) {
+      visible.push(card);
+      if (visible.length >= SUB_STAGGER_CAP) break;
+    }
+  }
+  if (visible.length) return visible;
+  return hasMeasured ? [] : cards.slice(0, SUB_STAGGER_CAP);
+}
+function stripGlitchAttrs(card) {
+  if (!card) return;
+  card.removeAttribute("data-sub-refreshing");
+  card.classList.remove("is-glitching", "is-sub-refreshing");
+  card.style.removeProperty("--rift-delay");
+}
+function setSubRefreshingDom(subId, active, opts = {}) {
+  const sec = subSectionEls.get(subId);
+  const btn = subRefreshBtns.get(subId);
+  const listEl = $("server-list");
+  if (active) {
+    const prevClean = subCleanTimers.get(subId);
+    if (prevClean) {
+      clearTimeout(prevClean);
+      subCleanTimers.delete(subId);
+    }
+    if (btn && btn.isConnected) btn.classList.add("is-refreshing");
+    if (prefersReducedMotion()) return;
+    if (sec && sec.isConnected) {
+      window.RouteEffects?.markSubSectionManaged?.(sec);
+      const cards = Array.from(sec.querySelectorAll(".server-item.from-sub"));
+      const targets = pickVisibleSubCards(cards, listEl);
+      const targetSet = new Set(targets);
+      const tracked = [];
+      let glitchIdx = 0;
+      for (let i = 0; i < cards.length; i++) {
+        const card = cards[i];
+        const isTarget = targetSet.has(card);
+        if (isTarget) {
+          card.setAttribute("data-sub-refreshing", "true");
+          card.classList.add("is-glitching", "is-sub-refreshing");
+          card.style.setProperty("--rift-delay", `${(glitchIdx % 4) * 55}ms`);
+          glitchIdx++;
+          tracked.push(card);
+        } else if (i < 24) {
+          card.setAttribute("data-sub-refreshing", "true");
+          tracked.push(card);
+        }
+      }
+      subActiveCardEls.set(subId, tracked);
+    }
+  } else {
+    if (btn) btn.classList.remove("is-refreshing");
+    const settleCards = [];
+    const seen = new Set();
+    const prevCards = subActiveCardEls.get(subId) || [];
+    for (const card of prevCards) {
+      if (card.classList.contains("is-glitching")) {
+        seen.add(card);
+        settleCards.push(card);
+      }
+      stripGlitchAttrs(card);
+    }
+    subActiveCardEls.delete(subId);
+    const sweepRoot = sec && sec.isConnected ? sec : (refreshingSubs.size === 0 ? listEl : sec);
+    if (sweepRoot) {
+      for (const card of sweepRoot.querySelectorAll(".server-item.from-sub[data-sub-refreshing], .server-item.from-sub.is-glitching, .server-item.from-sub.is-sub-refreshing")) {
+        if (card.classList.contains("is-glitching") && !seen.has(card) && settleCards.length < SUB_STAGGER_CAP) {
+          seen.add(card);
+          settleCards.push(card);
+        }
+        stripGlitchAttrs(card);
+      }
+    }
+    if (opts.settle && !prefersReducedMotion() && sec && sec.isConnected) {
+      window.RouteEffects?.markSubSectionManaged?.(sec);
+      const targets = settleCards.filter(c => c.isConnected).slice(0, SUB_STAGGER_CAP);
+      const finalTargets = targets.length
+        ? targets
+        : pickVisibleSubCards(Array.from(sec.querySelectorAll(".server-item.from-sub")), listEl);
+      if (finalTargets.length) {
+        void sec.offsetWidth;
+        for (let i = 0; i < finalTargets.length; i++) {
+          const card = finalTargets[i];
+          card.style.setProperty("--rift-delay", `${i * SUB_SOFT_STEP_MS}ms`);
+          card.classList.add("rift-settle");
+        }
+        scheduleSubFxCleanup(subId, sec, finalTargets.length * SUB_SOFT_STEP_MS + SUB_SETTLE_MS + 35);
+      }
+    }
+  }
+}
+function clearSubFxClasses(sec) {
+  if (!sec) return;
+  const items = sec.querySelectorAll(".server-item.from-sub");
+  for (const el of items) {
+    el.removeAttribute("data-sub-refreshing");
+    el.classList.remove("is-glitching", "is-sub-refreshing", "rift-settle", "rift-new", "rift-updated", "rift-soft", "rift-expand");
+    el.style.removeProperty("--rift-delay");
+  }
+}
+function scheduleSubFxCleanup(subId, sec, waitMs) {
+  const prevTimer = subCleanTimers.get(subId);
+  if (prevTimer) clearTimeout(prevTimer);
+  const timer = setTimeout(() => {
+    subCleanTimers.delete(subId);
+    clearSubFxClasses(sec);
+  }, waitMs);
+  subCleanTimers.set(subId, timer);
+}
+function pruneStaleSubRefs(subs) {
+  const validIds = new Set((subs || []).map(s => s.id));
+  for (const id of subSectionEls.keys()) {
+    if (!validIds.has(id)) subSectionEls.delete(id);
+  }
+  for (const id of subRefreshBtns.keys()) {
+    if (!validIds.has(id)) subRefreshBtns.delete(id);
+  }
+  for (const id of subActiveCardEls.keys()) {
+    if (!validIds.has(id)) subActiveCardEls.delete(id);
+  }
+  for (const [id, timer] of subCleanTimers.entries()) {
+    if (!validIds.has(id)) {
+      clearTimeout(timer);
+      subCleanTimers.delete(id);
+    }
+  }
+  for (const id of subRefreshIds.keys()) {
+    if (!validIds.has(id) && !refreshingSubs.has(id)) subRefreshIds.delete(id);
+  }
+}
+async function refreshSubscription(sub) {
+  if (!sub || pending || refreshingSubs.has(sub.id)) return;
+  const refreshId = ++subRefreshSeq;
+  subRefreshIds.set(sub.id, refreshId);
+  const prevMap = snapshotSubProfiles(sub.id);
+  const reduced = prefersReducedMotion();
+  const scanStart = performance.now();
+  let scanTimer = null;
+  let failsafeTimer = null;
+  let settled = false;
+
+  const isCurrentRefresh = () => subRefreshIds.get(sub.id) === refreshId;
+
+  pending = true;
+  refreshingSubs.add(sub.id);
+  $("power-toggle")?.setAttribute("aria-busy", "true");
+  setSubRefreshingDom(sub.id, true);
+
+  failsafeTimer = setTimeout(() => {
+    failsafeTimer = null;
+    if (!isCurrentRefresh()) return;
+    pendingSubFx.delete(sub.id);
+    refreshingSubs.delete(sub.id);
+    setSubRefreshingDom(sub.id, false, { settle: false });
+  }, SUB_REFRESH_FAILSAFE_MS);
+
+  try {
+    const result = await api("/api/action", {action: "refresh", id: sub.id});
+    if (!isCurrentRefresh()) return;
+    if (!reduced) {
+      const remaining = Math.max(0, SUB_SCAN_MS - (performance.now() - scanStart));
+      if (remaining > 0) {
+        await new Promise(resolve => {
+          scanTimer = setTimeout(() => { scanTimer = null; resolve(); }, remaining);
+        });
+      }
+    }
+    if (!isCurrentRefresh()) return;
+    notify(`Подписка «${result.name || sub.name}» обновлена · серверов: ${result.count ?? 0}`, false, true);
+    if (!reduced) {
+      pendingSubFx.set(sub.id, { prevMap, refreshId });
+    }
+    refreshingSubs.delete(sub.id);
+    await updateState();
+    settled = true;
+    await pollRuntime();
+  } catch (error) {
+    notify(error.message, true);
+    render();
+  } finally {
+    if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
+    if (failsafeTimer) { clearTimeout(failsafeTimer); failsafeTimer = null; }
+    refreshingSubs.delete(sub.id);
+    if (isCurrentRefresh()) {
+      pendingSubFx.delete(sub.id);
+      setSubRefreshingDom(sub.id, false, { settle: !reduced && !settled });
+    }
+    pending = false;
+    $("power-toggle")?.removeAttribute("aria-busy");
+  }
+}
 let page = "home";
+let settingsTab = "all";
 let model = {settings: {}};
 let current = {};
 let editing = null;
@@ -415,7 +683,8 @@ let rightGroupTag = "proxy";
 let rightSearch = "";
 let rightFilter = "all";
 let lastTraffic = {down: 0, up: 0, at: 0, downMbps: 0, upMbps: 0};
-let toggleDebounceTimer = null;
+const toggleDebounceTimers = new Map();
+let globeMountRafId = 0;
 let modalSubmit;
 let lastNotified;
 let pending = false;
@@ -429,13 +698,14 @@ let userGeo = null;
 let userGeoPending = false;
 let userGeoAttempted = false;
 
-function ensureUserGeo(force = false) {
-  if (userGeoPending) return;
-  if (!force && (userGeo || userGeoAttempted)) return;
-  if (current.running) return;
+let userGeoPromise = null;
+function ensureUserGeo(force = false, ignoreRunning = false) {
+  if (userGeoPending) return userGeoPromise || Promise.resolve(userGeo);
+  if (!force && (userGeo || userGeoAttempted)) return Promise.resolve(userGeo);
+  if (current.running && !ignoreRunning) return Promise.resolve(userGeo);
   userGeoPending = true;
   userGeoAttempted = true;
-  api("/api/action", {action: "geoip", value: ""}).then(info => {
+  userGeoPromise = api("/api/action", {action: "geoip", value: ""}).then(info => {
     if (info && info.found) {
       userGeo = {
         country: info.country || "",
@@ -444,16 +714,19 @@ function ensureUserGeo(force = false) {
         lat: Number(info.lat),
         lon: Number(info.lon)
       };
-      if (page === "home") {
+      if (page === "home" && !current.running) {
         updateHomeGlobeHUD();
         if (window.RouteGlobe) {
           window.RouteGlobe.update(buildGlobePayload(activeProfileObj(), Boolean(current.running)));
         }
       }
     }
-  }).catch(() => {}).finally(() => {
+    return userGeo;
+  }).catch(() => userGeo).finally(() => {
     userGeoPending = false;
+    userGeoPromise = null;
   });
+  return userGeoPromise;
 }
 
 function scheduleGeoUiRefresh() {
@@ -713,10 +986,19 @@ function setting(title, control) {
   return children(element("div", undefined, "setting"), element("span", title), control);
 }
 
-async function api(path, payload, timeoutMs) {
+async function api(path, payload, timeoutMs, externalSignal) {
   const controller = new AbortController();
   const limit = timeoutMs || (payload ? 20000 : 10000);
-  const timer = setTimeout(() => controller.abort(), limit);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, limit);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", onExternalAbort, {once: true});
+  }
   try {
     const response = await (window.__rpFetch || window.fetch)(path, {
       ...(payload ? {
@@ -726,14 +1008,30 @@ async function api(path, payload, timeoutMs) {
       } : {}),
       signal: controller.signal
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Запрос не выполнен");
+    const raw = await response.text();
+    let data = null;
+    if (raw) {
+      try { data = JSON.parse(raw); } catch { data = null; }
+    } else {
+      data = {};
+    }
+    if (!response.ok) {
+      const msg = (data && typeof data.error === "string" && data.error)
+        || (raw && raw.trim().slice(0, 160))
+        || `Запрос не выполнен (HTTP ${response.status})`;
+      throw new Error(msg);
+    }
+    if (data === null) throw new Error("Некорректный ответ приложения");
     return data;
   } catch (err) {
-    if (err?.name === "AbortError") throw new Error("Превышено время ожидания ответа приложения");
+    if (err?.name === "AbortError") {
+      if (timedOut) throw new Error("Превышено время ожидания ответа приложения");
+      throw err;
+    }
     throw err;
   } finally {
     clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -757,10 +1055,122 @@ const appIconPaths = {
   blue: "/icon-blue.svg",
   metal: "/icon-metal.svg"
 };
+const RIFT_GLYPH_PATH = "M19.2 13.5H31.8C39.6 13.5 44.8 18.2 44.8 24.7C44.8 29.4 41.8 32.9 36.2 34.1Q34.8 34.4 35.8 35.4L41.8 41.4V40.2A1.4 1.4 0 0 1 43.2 38.8H45.4A1.4 1.4 0 0 1 46.8 40.2V49A1.5 1.5 0 0 1 45.3 50.5H36.4A1.4 1.4 0 0 1 35 49.1V47A1.4 1.4 0 0 1 36.4 45.6H38.6L27.9 34.9C26.7 33.7 26.8 31.7 28.1 30.6C29 29.8 30.2 29.8 32 29.8C36.4 29.8 39.5 27.7 39.5 24.5C39.5 21.1 36.6 18.8 31.6 18.8H23V49.1A1.4 1.4 0 0 1 21.6 50.5H18.9A1.4 1.4 0 0 1 17.5 49.1V15.2A1.7 1.7 0 0 1 19.2 13.5Z";
+const RIFT_ICON_THEMES = {
+  dark: {
+    grad: ["#0f1d38", "#0a1326", "#060a14"],
+    gradPts: [8, 4, 56, 60],
+    gradOffsets: ["0%", "52%", "100%"],
+    glyph: "#ffffff",
+    border: "#38bdf8",
+    borderOpacity: "0.22",
+    borderWidth: "1.2"
+  },
+  light: {
+    grad: ["#ffffff", "#f1f5f9", "#dde6f2"],
+    gradPts: [8, 4, 56, 60],
+    gradOffsets: ["0%", "55%", "100%"],
+    glyph: "#0f172a",
+    border: "#cbd5e1",
+    borderOpacity: "1",
+    borderWidth: "1.4"
+  },
+  blue: {
+    grad: ["#3b82f6", "#2563eb", "#1d4ed8"],
+    gradPts: [8, 4, 56, 60],
+    gradOffsets: ["0%", "55%", "100%"],
+    glyph: "#ffffff",
+    border: "#93c5fd",
+    borderOpacity: "0.38",
+    borderWidth: "1.2"
+  },
+  metal: {
+    grad: ["#94a3b8", "#475569", "#1e293b"],
+    gradPts: [6, 4, 58, 60],
+    gradOffsets: ["0%", "45%", "100%"],
+    glyph: "#f8fafc",
+    border: "#cbd5e1",
+    borderOpacity: "0.65",
+    borderWidth: "1.4"
+  }
+};
+let riftIconUid = 0;
+
+function createRiftLogoSvg(key, size = 32) {
+  const k = RIFT_ICON_THEMES[key] ? key : "dark";
+  const cfg = RIFT_ICON_THEMES[k];
+  const uid = ++riftIconUid;
+  const bgId = `rift-bg-${k}-${uid}`;
+  const clipId = `rift-clip-${k}-${uid}`;
+  const ns = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs) => {
+    const node = document.createElementNS(ns, tag);
+    for (const [attr, val] of Object.entries(attrs)) node.setAttribute(attr, String(val));
+    return node;
+  };
+  const svg = el("svg", {
+    xmlns: ns,
+    viewBox: "0 0 64 64",
+    width: size,
+    height: size,
+    "aria-hidden": "true",
+    focusable: "false"
+  });
+  const defs = el("defs", {});
+  const grad = el("linearGradient", {
+    id: bgId,
+    x1: cfg.gradPts[0],
+    y1: cfg.gradPts[1],
+    x2: cfg.gradPts[2],
+    y2: cfg.gradPts[3],
+    gradientUnits: "userSpaceOnUse"
+  });
+  cfg.grad.forEach((color, idx) => {
+    grad.append(el("stop", {offset: cfg.gradOffsets[idx], "stop-color": color}));
+  });
+  const clip = el("clipPath", {id: clipId});
+  clip.append(el("rect", {width: 64, height: 64, rx: 15}));
+  defs.append(grad, clip);
+  svg.append(defs);
+
+  const g = el("g", {"clip-path": `url(#${clipId})`});
+  g.append(el("rect", {width: 64, height: 64, fill: `url(#${bgId})`}));
+  g.append(el("path", {fill: cfg.glyph, d: RIFT_GLYPH_PATH}));
+  svg.append(g);
+
+  const pad = cfg.borderWidth === "1.4" ? 0.7 : 0.6;
+  const rx = cfg.borderWidth === "1.4" ? 14.3 : 14.4;
+  svg.append(el("rect", {
+    x: pad,
+    y: pad,
+    width: (64 - pad * 2).toFixed(1),
+    height: (64 - pad * 2).toFixed(1),
+    rx,
+    fill: "none",
+    stroke: cfg.border,
+    "stroke-opacity": cfg.borderOpacity,
+    "stroke-width": cfg.borderWidth
+  }));
+  return svg;
+}
+
 function applyAppIcon(key) {
-  const path = appIconPaths[key] || appIconPaths.dark;
-  const img = document.querySelector(".brand-logo");
-  if (img && img.getAttribute("src") !== path) img.setAttribute("src", path);
+  const k = appIconPaths[key] ? key : "dark";
+  const path = appIconPaths[k];
+  let slot = document.querySelector(".brand-logo");
+  if (slot) {
+    if (slot.tagName === "IMG") {
+      const wrap = document.createElement("span");
+      wrap.className = "brand-logo";
+      wrap.setAttribute("aria-hidden", "true");
+      slot.replaceWith(wrap);
+      slot = wrap;
+    }
+    if (slot.dataset.iconKey !== k || !slot.querySelector("svg")) {
+      slot.dataset.iconKey = k;
+      slot.replaceChildren(createRiftLogoSvg(k, 30));
+    }
+  }
   const svgLink = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
   if (svgLink && svgLink.getAttribute("href") !== path) svgLink.setAttribute("href", path);
   // Keep Chromium/Edge tab & app window favicon synced with the chosen SVG icon
@@ -769,13 +1179,49 @@ function applyAppIcon(key) {
   }
 }
 
+function getSpeedUnit() {
+  const fromModel = model.settings?.speedUnit;
+  if (fromModel === "bytes" || fromModel === "bits") return fromModel;
+  try {
+    const saved = localStorage.getItem("rp-speed-unit");
+    if (saved === "bytes" || saved === "bits") return saved;
+  } catch {}
+  return "bits";
+}
+function setSpeedUnit(unit, persist = true) {
+  const next = unit === "bytes" ? "bytes" : "bits";
+  if (!model.settings) model.settings = {};
+  model.settings.speedUnit = next;
+  try { localStorage.setItem("rp-speed-unit", next); } catch {}
+  if (persist) {
+    api("/api/action", {action: "speed-unit", value: next}).catch(() => {});
+  }
+}
+
 async function updateState() {
   model = await api("/api/state");
+  if (Array.isArray(model.settings?.subscriptions)) {
+    const validIds = new Set(model.settings.subscriptions.map(s => s.id));
+    let pruned = false;
+    for (const id of [...collapsedSubs]) {
+      if (!validIds.has(id)) {
+        collapsedSubs.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned) saveCollapsedSubs();
+  }
   if (model.settings?.theme === "dark" || model.settings?.theme === "light") {
     applyTheme(model.settings.theme, false);
   }
+  if (model.settings?.speedUnit === "bytes" || model.settings?.speedUnit === "bits") {
+    try { localStorage.setItem("rp-speed-unit", model.settings.speedUnit); } catch {}
+  } else {
+    const cachedUnit = getSpeedUnit();
+    if (model.settings) model.settings.speedUnit = cachedUnit;
+  }
   applyAppIcon(model.settings?.appIcon || "dark");
-  renderRightSidebar();
+  if (page !== "servers") renderRightSidebar();
   render();
 }
 
@@ -784,7 +1230,8 @@ async function act(payload, message, forceNotify = false) {
   pending = true;
   $("power-toggle")?.setAttribute("aria-busy", "true");
   try {
-    const result = await api("/api/action", payload);
+    const timeoutMs = (payload?.action === "subscription" || payload?.action === "refresh") ? 45000 : undefined;
+    const result = await api("/api/action", payload, timeoutMs);
     if (message) notify(typeof message === "function" ? message(result) : message, false, forceNotify);
     await updateState();
     await pollRuntime();
@@ -807,8 +1254,10 @@ function dialog(title, fields, onSubmit, submitText = "Сохранить", hide
   $("modal-submit").textContent = submitText;
   $("cancel-modal").hidden = Boolean(hideCancel);
   $("modal-error").textContent = "";
-  $("modal-fields").replaceChildren(...fields.map(([name, control]) =>
-    children(element("label", undefined, "dialog-field"), element("span", name), control)));
+  $("modal-fields").replaceChildren(...fields.map(([name, control]) => {
+    const tag = control?.classList?.contains("icon-dropdown") ? "div" : "label";
+    return children(element(tag, undefined, "dialog-field"), element("span", name), control);
+  }));
   modalSubmit = onSubmit;
   $("modal").showModal();
 }
@@ -1110,17 +1559,63 @@ function formatCoords(lat, lon) {
   return `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(2)}° ${lon >= 0 ? "E" : "W"}`;
 }
 
+const POWER_TRANSITION_MS = 300;
+let disconnectingUi = false;
+let powerConnectingUntil = 0;
+let powerConnectingTimer = 0;
+
+function schedulePowerRingSettle() {
+  if (powerConnectingTimer) {
+    clearTimeout(powerConnectingTimer);
+    powerConnectingTimer = 0;
+  }
+  const remain = powerConnectingUntil - Date.now();
+  if (remain > 0) {
+    powerConnectingTimer = setTimeout(() => {
+      powerConnectingTimer = 0;
+      powerConnectingUntil = 0;
+      syncShell();
+    }, remain + 12);
+  }
+}
+
 async function toggleConnection() {
+  if (disconnectingUi) return;
   const status = current.status || (current.running ? "connected" : "disconnected");
   const isBusyOrOn = status === "connected" || status === "connecting" || Boolean(current.running);
   const broken = model.settings?.mode === "rules" && Boolean(model.issues?.length);
+  const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!isBusyOrOn && broken) {
     notify("Не удалось подключиться: " + model.issues[0], true);
     return;
   }
   if (isBusyOrOn) {
+    const wasRunning = Boolean(current.running);
+    disconnectingUi = true;
+    powerConnectingUntil = 0;
+    pollGen++;
+    if (pollAbortController) {
+      pollAbortController.abort();
+      pollAbortController = null;
+    }
+    if (connectingPollTimer) {
+      clearTimeout(connectingPollTimer);
+      connectingPollTimer = 0;
+    }
     try {
-      await api("/api/action", {action: "disconnect"});
+      if (wasRunning) {
+        // Noticeable amber/orange transitional ring (~300ms) while resolving home location for smooth rollback
+        current = {...current, running: true, status: "connecting", statusError: ""};
+        syncShell();
+        await Promise.all([
+          api("/api/action", {action: "disconnect"}),
+          userGeo ? Promise.resolve(userGeo) : ensureUserGeo(true, true),
+          reduced ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, POWER_TRANSITION_MS))
+        ]);
+      } else {
+        await api("/api/action", {action: "disconnect"});
+        if (!userGeo) await ensureUserGeo(true, true);
+      }
       current = {...current, running: false, status: "disconnected", statusError: ""};
       syncShell();
       notify("Клиент отключён");
@@ -1128,16 +1623,25 @@ async function toggleConnection() {
       render();
     } catch (err) {
       notify(err.message, true);
+    } finally {
+      disconnectingUi = false;
     }
     return;
   }
+  powerConnectingUntil = reduced ? 0 : (Date.now() + POWER_TRANSITION_MS);
   current = {...current, running: false, status: "connecting", statusError: ""};
   syncShell();
+  schedulePowerRingSettle();
   try {
     await api("/api/action", {action: "connect"});
     // Poll quickly while connecting so UI/spinner react instantly
-    setTimeout(pollRuntime, 250);
+    if (connectingPollTimer) clearTimeout(connectingPollTimer);
+    connectingPollTimer = setTimeout(() => {
+      connectingPollTimer = 0;
+      pollRuntime();
+    }, 250);
   } catch (err) {
+    powerConnectingUntil = 0;
     current = {...current, running: false, status: "error", statusError: err.message};
     syncShell();
     notify(err.message, true);
@@ -1204,13 +1708,17 @@ function buildGlobePayload(active, running) {
     }
   }
 
+  const activeRawDelay = active ? delays.get(active.id) : null;
+  const activePingMs = activeRawDelay && activeRawDelay !== "ошибка" ? parseInt(activeRawDelay, 10) : 0;
+
   return {
     connected: running,
-    label: active?.name || "RoutePanel",
+    label: active?.name || "Rift",
     country: activeGeo?.country,
     countryCode: activeGeo?.countryCode,
     lat: activeGeo?.lat,
     lon: activeGeo?.lon,
+    pingMs: Number.isFinite(activePingMs) && activePingMs > 0 ? activePingMs : 0,
     homeLocation: userGeo,
     idleNodes: [...grouped.values()],
     secondaryNodes
@@ -1220,7 +1728,10 @@ function buildGlobePayload(active, running) {
 function syncShell() {
   const s = model.settings || {};
   const running = Boolean(current.running);
-  const status = current.status || (running ? "connected" : "disconnected");
+  const rawStatus = current.status || (running ? "connected" : "disconnected");
+  const holdAmber = powerConnectingUntil > Date.now() && (rawStatus === "connected" || rawStatus === "connecting");
+  const status = holdAmber ? "connecting" : rawStatus;
+  if (holdAmber) schedulePowerRingSettle();
   const active = activeProfileObj();
   const powerBtn = $("power-toggle");
   if (powerBtn) {
@@ -1234,7 +1745,10 @@ function syncShell() {
       error: "Ошибка подключения — повторить",
       disconnected: "Подключиться к VPN"
     };
-    powerBtn.title = titleMap[status] || "Подключиться к VPN";
+    const nextTitle = titleMap[status] || "Подключиться к VPN";
+    powerBtn.removeAttribute("title");
+    powerBtn.dataset.tooltip = nextTitle;
+    powerBtn.setAttribute("aria-label", nextTitle);
     const labelMap = {
       connected: "ПОДКЛЮЧЕНО",
       connecting: "ПОДКЛЮЧЕНИЕ",
@@ -1245,7 +1759,7 @@ function syncShell() {
     if (powerTextEl && !(status === "connecting" && powerTextEl.dataset.rpConnectingLoop === "1")) {
       powerTextEl.textContent = labelMap[status] || "ОТКЛЮЧЕНО";
     }
-    $("session-timer").textContent = status === "connected" ? formatDuration(current.startedAt) : "00:00:00";
+    $("session-timer").textContent = rawStatus === "connected" ? formatDuration(current.startedAt) : "00:00:00";
     $("active-ip").textContent = active?.outbound?.server || "—";
     const proto = active?.outbound?.type ? (active.outbound.type === "socks" ? "SOCKS5" : active.outbound.type.toUpperCase()) : "—";
     $("active-proto").textContent = proto;
@@ -1319,13 +1833,35 @@ function stopPingAnim(profileId) {
   if (!prev) return;
   if (prev.timer) clearInterval(prev.timer);
   if (prev.raf) cancelAnimationFrame(prev.raf);
+  if (prev.badge && prev.badge.dataset && prev.badge.dataset.rpPingAnim) {
+    delete prev.badge.dataset.rpPingAnim;
+  }
   pingAnims.delete(profileId);
 }
 
 function startPingAnim(profileId, explicitEl) {
   stopPingAnim(profileId);
   delays.set(profileId, "…");
+
+  if (prefersReducedMotion()) {
+    const badge = (explicitEl && explicitEl.isConnected && explicitEl.classList.contains("server-ping"))
+      ? explicitEl
+      : findPingBadge(profileId);
+    if (badge) {
+      badge.dataset.rpPingAnim = "1";
+      badge.classList.remove("ping-good", "ping-warn", "ping-bad", "err");
+      badge.classList.add("pinging");
+      badge.textContent = "…";
+    }
+    if (explicitEl && explicitEl.isConnected && explicitEl !== badge) {
+      explicitEl.textContent = "…";
+    }
+    pingAnims.set(profileId, { timer: 0, raf: 0, badge: badge || null });
+    return;
+  }
+
   let tick = 0;
+  let trackedBadge = null;
 
   const renderFrame = () => {
     const badge = (explicitEl && explicitEl.isConnected && explicitEl.classList.contains("server-ping"))
@@ -1334,6 +1870,9 @@ function startPingAnim(profileId, explicitEl) {
     const spin = PING_SPINNER_FRAMES[tick % PING_SPINNER_FRAMES.length];
     const num = String(10 + ((tick * 17 + profileId.length * 13) % 89));
     if (badge) {
+      trackedBadge = badge;
+      const entry = pingAnims.get(profileId);
+      if (entry) entry.badge = badge;
       badge.dataset.rpPingAnim = "1";
       badge.classList.remove("ping-good", "ping-warn", "ping-bad", "err");
       badge.classList.add("pinging");
@@ -1347,7 +1886,7 @@ function startPingAnim(profileId, explicitEl) {
 
   renderFrame();
   const timer = setInterval(renderFrame, 60);
-  pingAnims.set(profileId, { timer, raf: 0 });
+  pingAnims.set(profileId, { timer, raf: 0, badge: trackedBadge });
 }
 
 function finishPingAnim(profileId, finalLabel, explicitEl) {
@@ -1363,13 +1902,20 @@ function finishPingAnim(profileId, finalLabel, explicitEl) {
 
   badge.classList.remove("pinging");
   applyPingTone(badge, finalLabel);
+
+  if (prefersReducedMotion()) {
+    delete badge.dataset.rpPingAnim;
+    badge.textContent = finalLabel;
+    return;
+  }
+
   badge.dataset.rpPingAnim = "1";
 
   const chars = Array.from(finalLabel);
   const duration = 140;
   const start = performance.now();
   let lastStep = -1;
-  const state = { timer: 0, raf: 0 };
+  const state = { timer: 0, raf: 0, badge };
   pingAnims.set(profileId, state);
 
   const step = (now) => {
@@ -1463,7 +2009,7 @@ function renderRightSidebar(targetEl) {
   const activeNodeTag = "node-" + (model.settings?.activeProfile || "");
   const targetGroup = null;
 
-  if (!filtered.length) {
+  if (!filtered.length && !(subs.length && !q && rightFilter === "all")) {
     listEl.replaceChildren(element("p", profiles.length ? "Ничего не найдено" : "Нажмите «+ Сервер» выше", "muted"));
     return;
   }
@@ -1521,7 +2067,7 @@ function renderRightSidebar(targetEl) {
     item.addEventListener("click", () => {
       if (targetGroup) {
         if (!current.running) {
-          notify("Подключите RoutePanel, чтобы переключить сервер в группе", true);
+          notify("Подключите Rift, чтобы переключить сервер в группе", true);
           return;
         }
         run({action: "select-group-member", id: targetGroup.tag, value: nodeTag}, `Группа «${targetGroup.name}» → ${p.name}`);
@@ -1544,16 +2090,58 @@ function renderRightSidebar(targetEl) {
         ...locals.map(p => renderServerItem(p, false)))
     ));
   }
+  const reduced = prefersReducedMotion();
+  pruneStaleSubRefs(subs);
   for (const sub of subs) {
     const subItems = filtered.filter(p => p.source === sub.id);
     if (!subItems.length && q) continue;
     const isCollapsed = !q && collapsedSubs.has(sub.id);
+    const fxRaw = pendingSubFx.get(sub.id);
+    const fx = fxRaw && fxRaw.refreshId === subRefreshIds.get(sub.id) ? fxRaw : null;
+    if (fxRaw) pendingSubFx.delete(sub.id);
+    const wasExpanding = expandingSubs.has(sub.id);
+    if (wasExpanding) expandingSubs.delete(sub.id);
+    const isRefreshing = refreshingSubs.has(sub.id);
+
+    // If refresh returned identical servers (same IDs + sigs), reuse existing DOM nodes with a soft card-only signal pulse
+    const existingSec = subSectionEls.get(sub.id);
+    const existingGrid = existingSec && existingSec.querySelector(".server-grid-sub");
+    if (fx && !reduced && !isCollapsed && existingSec && existingGrid && existingSec.parentElement === listEl) {
+      const existingItems = Array.from(existingGrid.querySelectorAll(".server-item.from-sub"));
+      const sameShape = existingItems.length === subItems.length && subItems.length === fx.prevMap.size &&
+        subItems.every(p => fx.prevMap.get(p.id) === subProfileSig(p));
+      if (sameShape) {
+        clearSubFxClasses(existingSec);
+        const btn = subRefreshBtns.get(sub.id);
+        if (btn) btn.classList.remove("is-refreshing");
+        window.RouteEffects?.markSubSectionManaged?.(existingSec);
+        // Restart ~140ms settle + soft signal capture strictly on visible cards (capped at SUB_STAGGER_CAP)
+        void existingGrid.offsetWidth;
+        const targets = pickVisibleSubCards(existingItems, listEl);
+        for (let i = 0; i < targets.length; i++) {
+          const el = targets[i];
+          el.style.setProperty("--rift-delay", `${i * SUB_SOFT_STEP_MS}ms`);
+          el.classList.add("rift-settle", "rift-soft");
+        }
+        scheduleSubFxCleanup(sub.id, existingSec, targets.length * SUB_SOFT_STEP_MS + SUB_SETTLE_MS + 40);
+        queueMicrotask(() => {
+          window.RouteEffects?.refreshSubRows?.(existingSec, { cap: SUB_STAGGER_CAP, stepMs: SUB_SOFT_STEP_MS });
+        });
+        nodes.push(existingSec);
+        continue;
+      }
+    }
+
     const toggleSubBtn = element("button", `${isCollapsed ? "▸" : "▾"} ${sub.name} (${subItems.length})`, "sub-collapse-btn");
     toggleSubBtn.type = "button";
     toggleSubBtn.title = isCollapsed ? "Показать серверы подписки" : "Скрыть серверы подписки";
     toggleSubBtn.addEventListener("click", () => {
-      if (collapsedSubs.has(sub.id)) collapsedSubs.delete(sub.id);
-      else collapsedSubs.add(sub.id);
+      if (collapsedSubs.has(sub.id)) {
+        collapsedSubs.delete(sub.id);
+        if (!prefersReducedMotion()) expandingSubs.add(sub.id);
+      } else {
+        collapsedSubs.add(sub.id);
+      }
       saveCollapsedSubs();
       renderRightSidebar();
     });
@@ -1572,14 +2160,11 @@ function renderRightSidebar(targetEl) {
     renameSubBtn.type = "button";
     renameSubBtn.title = "Переименовать подписку";
     renameSubBtn.addEventListener("click", () => renameSubscriptionDialog(sub));
-    const refreshBtn = element("button", "↻", "server-mini-btn");
+    const refreshBtn = element("button", "↻", "server-mini-btn" + (isRefreshing ? " is-refreshing" : ""));
     refreshBtn.type = "button";
     refreshBtn.title = "Обновить подписку";
-    refreshBtn.addEventListener("click", () => run(
-      {action: "refresh", id: sub.id},
-      res => `Подписка «${res.name || sub.name}» обновлена · серверов: ${res.count ?? 0}`,
-      true
-    ));
+    refreshBtn.addEventListener("click", () => refreshSubscription(sub));
+    subRefreshBtns.set(sub.id, refreshBtn);
     const rmSubBtn = element("button", "×", "server-mini-btn del");
     rmSubBtn.type = "button";
     rmSubBtn.title = "Удалить подписку и все её серверы";
@@ -1589,9 +2174,67 @@ function renderRightSidebar(targetEl) {
       children(element("div", undefined, "server-sec-actions"), pingSubBtn, renameSubBtn, refreshBtn, rmSubBtn));
     const sec = element("section", undefined, "server-section");
     sec.append(secHead);
+    subSectionEls.set(sub.id, sec);
+    let animateCleanup = false;
+    let triggerScramble = false;
+    let scrambleStep = SUB_STAGGER_STEP_MS;
     if (!isCollapsed) {
-      sec.append(children(element("div", undefined, "server-grid server-grid-sub"),
-        ...subItems.map(p => renderServerItem(p, true))));
+      const renderedCards = subItems.map((p, idx) => {
+        const card = renderServerItem(p, true);
+        if (!reduced && isRefreshing) {
+          if (idx < SUB_STAGGER_CAP) {
+            card.setAttribute("data-sub-refreshing", "true");
+            card.classList.add("is-glitching", "is-sub-refreshing");
+            card.style.setProperty("--rift-delay", `${(idx % 4) * 55}ms`);
+          } else if (idx < 24) {
+            card.setAttribute("data-sub-refreshing", "true");
+          }
+        }
+        if (!reduced && idx < SUB_STAGGER_CAP) {
+          if (fx) {
+            const prevSig = fx.prevMap.get(p.id);
+            if (prevSig === undefined) {
+              card.style.setProperty("--rift-delay", `${idx * SUB_STAGGER_STEP_MS}ms`);
+              card.classList.add("rift-settle", "rift-new");
+              animateCleanup = true;
+              triggerScramble = true;
+            } else if (prevSig !== subProfileSig(p)) {
+              card.style.setProperty("--rift-delay", `${idx * SUB_STAGGER_STEP_MS}ms`);
+              card.classList.add("rift-settle", "rift-updated");
+              animateCleanup = true;
+              triggerScramble = true;
+            } else {
+              card.style.setProperty("--rift-delay", `${idx * SUB_SOFT_STEP_MS}ms`);
+              card.classList.add("rift-settle", "rift-soft");
+              animateCleanup = true;
+              triggerScramble = true;
+              if (scrambleStep > SUB_SOFT_STEP_MS) scrambleStep = SUB_SOFT_STEP_MS;
+            }
+          } else if (wasExpanding) {
+            card.style.setProperty("--rift-delay", `${idx * SUB_STAGGER_STEP_MS}ms`);
+            card.classList.add("rift-expand");
+            animateCleanup = true;
+          }
+        }
+        return card;
+      });
+      if (!reduced && isRefreshing) {
+        subActiveCardEls.set(sub.id, renderedCards.slice(0, 24));
+      }
+      sec.append(children(element("div", undefined, "server-grid server-grid-sub"), ...renderedCards));
+      if (fx || isRefreshing || wasExpanding) {
+        window.RouteEffects?.markSubSectionManaged?.(sec);
+      }
+      if (animateCleanup) {
+        scheduleSubFxCleanup(sub.id, sec, SUB_FX_CLEANUP_MS);
+      }
+      if (triggerScramble) {
+        const capturedSec = sec;
+        const capturedStep = scrambleStep;
+        queueMicrotask(() => {
+          window.RouteEffects?.refreshSubRows?.(capturedSec, { cap: SUB_STAGGER_CAP, stepMs: capturedStep });
+        });
+      }
     }
     nodes.push(sec);
   }
@@ -1674,10 +2317,21 @@ function servers() {
 
 function formatSpeed(bps) {
   const n = Number(bps || 0);
+  const unit = getSpeedUnit();
+  if (unit === "bytes") {
+    if (!Number.isFinite(n) || n <= 0) return "0 КБ/с";
+    if (n < 1024) return `${Math.round(n)} Б/с`;
+    const kb = n / 1024;
+    if (kb < 1024) return `${Math.round(kb)} КБ/с`;
+    const mb = kb / 1024;
+    if (mb < 1024) return `${mb.toFixed(1)} МБ/с`;
+    return `${(mb / 1024).toFixed(2)} ГБ/с`;
+  }
   if (!Number.isFinite(n) || n <= 0) return "0 Кбит/с";
   const kbps = (n * 8) / 1000;
   if (kbps < 1000) return `${Math.round(kbps)} Кбит/с`;
-  return `${(kbps / 1000).toFixed(1)} Мбит/с`;
+  if (kbps < 1000000) return `${(kbps / 1000).toFixed(1)} Мбит/с`;
+  return `${(kbps / 1000000).toFixed(2)} Гбит/с`;
 }
 
 function home() {
@@ -1734,7 +2388,13 @@ function home() {
   const hudBottom = children(element("div", undefined, "globe-hud-bottom"), nodePill);
   globePanel.append(canvas, hudTop, hudBottom);
   if (window.RouteGlobe) {
-    requestAnimationFrame(() => window.RouteGlobe.mount(canvas, globePanel, buildGlobePayload(selected, running)));
+    if (globeMountRafId) cancelAnimationFrame(globeMountRafId);
+    globeMountRafId = requestAnimationFrame(() => {
+      globeMountRafId = 0;
+      if (page === "home" && canvas.isConnected && globePanel.isConnected) {
+        window.RouteGlobe.mount(canvas, globePanel, buildGlobePayload(selected, running));
+      }
+    });
   }
 
   // 2. Live Telemetry Grid (Download, Upload, Active Server Ping)
@@ -1744,11 +2404,11 @@ function home() {
   const upTotal = Number(current.upTotal ?? current.connections?.uploadTotal ?? 0);
   const downCard = children(element("div", undefined, "metric-card"),
     element("div", "Загрузка", "metric-head"),
-    element("div", running ? formatSpeed(downBps) : "0 Кбит/с", "metric-value"),
+    element("div", formatSpeed(running ? downBps : 0), "metric-value"),
     element("div", running ? `${bytes(downTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
   const upCard = children(element("div", undefined, "metric-card"),
     element("div", "Отдача", "metric-head"),
-    element("div", running ? formatSpeed(upBps) : "0 Кбит/с", "metric-value"),
+    element("div", formatSpeed(running ? upBps : 0), "metric-value"),
     element("div", running ? `${bytes(upTotal)} за сессию` : "Нет активной сессии", "metric-sub"));
 
   const activePing = running && selected ? delays.get(selected.id) : null;
@@ -1773,7 +2433,7 @@ function home() {
     pingValEl.textContent = "…";
     await pingProfile(selected, pingValEl);
     const fresh = delays.get(selected.id);
-    if (fresh) pingValEl.textContent = fresh === "ошибка" ? "Ошибка" : fresh;
+    if (fresh && fresh !== "…") pingValEl.textContent = fresh === "ошибка" ? "Ошибка" : fresh;
   });
   const telemetry = children(element("section", undefined, "telemetry-grid"), downCard, upCard, pingCard);
   telemetry.id = "home-telemetry";
@@ -2336,7 +2996,7 @@ function ruleGroupDialog(existing) {
   const policy = select(policyOptions(), existing ? existing.policy : "DIRECT");
   const icon = iconPicker(existing ? resolveGroupIconKey(existing) : "globe");
   const rulesText = element("textarea");
-  rulesText.rows = 6;
+  rulesText.rows = 4;
   rulesText.placeholder = "По одному правилу на строку, например:\ntbank.ru\nDOMAIN-SUFFIX,sberbank.ru\nGEOIP,RU,no-resolve";
   if (existing && existing.rules) {
     rulesText.value = existing.rules.map(r => r.extra ? `${r.kind},${r.value},${r.extra}` : `${r.kind},${r.value}`).join("\n");
@@ -2473,12 +3133,15 @@ function buildRoutingDiagram(groups) {
   svg.setAttribute("viewBox", `0 0 720 ${height}`);
   const running = Boolean(current.running);
   const dark = document.documentElement.dataset.theme === "dark";
-  const boxFill = dark ? "#1d222c" : "#ffffff";
-  const boxStroke = dark ? "#2e3543" : "#dddddd";
-  const txtMain = dark ? "#f3f4f6" : "#080808";
-  const txtSub = dark ? "#9ca3af" : "#777777";
-  const coreFill = dark ? "#f3f4f6" : "#080808";
-  const coreTxt = dark ? "#0f1115" : "#ffffff";
+  const boxFill = dark ? "#131720" : "#f7f8fb";
+  const boxStroke = dark ? "rgba(255, 255, 255, 0.14)" : "rgba(15, 23, 42, 0.12)";
+  const txtMain = dark ? "#f3f5f8" : "#0f172a";
+  const txtSub = dark ? "#adb6c8" : "#566074";
+  const coreFill = dark ? "#f4f5f7" : "#111318";
+  const coreTxt = dark ? "#0a0b0e" : "#ffffff";
+  const coreSubTxt = dark ? "#566074" : "#9ca3af";
+  const accent = dark ? "#3b82f6" : "#2563eb";
+  const directColor = dark ? "#6b7280" : "#848e9f";
 
   const mk = (tag, attrs, text) => {
     const el = document.createElementNS(ns, tag);
@@ -2518,8 +3181,8 @@ function buildRoutingDiagram(groups) {
     const isDirect = String(g.policy).toUpperCase() === "DIRECT";
     const grp = mk("g", {transform: `translate(500, ${y - 17})`, opacity: g.enabled ? "1" : "0.45"});
     grp.append(
-      mk("rect", {width: 212, height: 34, rx: 17, fill: boxFill, stroke: g.isDefault ? "#3b82f6" : boxStroke, "stroke-width": 1}),
-      mk("circle", {cx: 16, cy: 17, r: 4.5, fill: isDirect ? "#888888" : "#3b82f6"}),
+      mk("rect", {width: 212, height: 34, rx: 17, fill: boxFill, stroke: g.isDefault ? accent : boxStroke, "stroke-width": 1}),
+      mk("circle", {cx: 16, cy: 17, r: 4.5, fill: isDirect ? directColor : accent}),
       mk("text", {x: 28, y: 21, "font-size": 12, "font-weight": 500, fill: txtMain}, g.name.slice(0, 16)),
       mk("text", {x: 200, y: 21, "text-anchor": "end", "font-size": 11, fill: txtSub}, String(g.policy).slice(0, 14))
     );
@@ -2539,22 +3202,23 @@ function buildRoutingDiagram(groups) {
   const core = mk("g", {transform: `translate(240, ${midY - 32})`});
   core.append(
     mk("rect", {width: 112, height: 64, rx: 18, fill: coreFill}),
-    mk("circle", {cx: 56, cy: 22, r: 9, fill: "none", stroke: "#3b82f6", "stroke-width": 1.5, "stroke-dasharray": "3 2"}),
-    mk("circle", {cx: 56, cy: 22, r: 3.2, fill: "#3b82f6"}),
-    mk("text", {x: 56, y: 46, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: coreTxt}, "RoutePanel"),
-    mk("text", {x: 56, y: 58, "text-anchor": "middle", "font-size": 10, fill: txtSub}, "sing-box")
+    mk("circle", {cx: 56, cy: 22, r: 9, fill: "none", stroke: accent, "stroke-width": 1.5, "stroke-dasharray": "3 2"}),
+    mk("circle", {cx: 56, cy: 22, r: 3.2, fill: accent}),
+    mk("text", {x: 56, y: 46, "text-anchor": "middle", "font-size": 12, "font-weight": 600, fill: coreTxt}, "Rift"),
+    mk("text", {x: 56, y: 58, "text-anchor": "middle", "font-size": 10, fill: coreSubTxt}, "sing-box")
   );
   svg.append(core);
 
+  const reduced = prefersReducedMotion();
   const dots = pulseSpecs.map(spec => {
     const c = mk("circle", {r: 3.3, class: spec.direct ? "route-pulse direct" : "route-pulse"});
-    c.style.opacity = spec.active ? "0.92" : "0";
+    c.style.opacity = (!reduced && spec.active) ? "0.92" : "0";
     pulseLayer.append(c);
     return {...spec, el: c};
   });
 
   function animatePulses() {
-    if (!svg.isConnected) {
+    if (!svg.isConnected || prefersReducedMotion()) {
       pulseRafId = 0;
       return;
     }
@@ -2574,7 +3238,7 @@ function buildRoutingDiagram(groups) {
     }
     pulseRafId = requestAnimationFrame(animatePulses);
   }
-  if (running) {
+  if (running && !reduced) {
     pulseRafId = requestAnimationFrame(animatePulses);
   }
 
@@ -2640,11 +3304,14 @@ function routing() {
       g.enabled = !g.enabled;
       toggle.setAttribute("aria-checked", String(g.enabled));
       card.classList.toggle("disabled", !g.enabled);
-      clearTimeout(toggleDebounceTimer);
-      toggleDebounceTimer = setTimeout(() => {
+      const prevTimer = toggleDebounceTimers.get(g.name);
+      if (prevTimer) clearTimeout(prevTimer);
+      const timer = setTimeout(() => {
+        toggleDebounceTimers.delete(g.name);
         run({action: "toggle-rule-group", name: g.name, enabled: g.enabled},
           g.enabled ? `Группа «${g.name}» включена` : `Группа «${g.name}» выключена`);
       }, 450);
+      toggleDebounceTimers.set(g.name, timer);
     });
     const actions = children(element("div", undefined, "actions"),
       polSel,
@@ -2689,7 +3356,7 @@ function routing() {
       element("span", defaultDest, "proto-pill")));
 
   const groupsScroll = children(element("div", undefined, "rg-groups-scroll"),
-    ...(groupNodes.length ? groupNodes : [element("p", "Групп пока нет. Нажмите «+ Новая группа» или «+ Из логов», чтобы настроить исключения.", "muted")]),
+    ...(groupNodes.length ? groupNodes : [element("p", "Групп пока нет. Нажмите «+», чтобы настроить исключения.", "muted")]),
     defaultCard);
   const groupsPanel = children(element("section", undefined, "panel routing-groups-panel"),
     element("h2", "Группы правил (" + groups.length + ")"),
@@ -2766,18 +3433,10 @@ function trafficBody() {
   const needle = trafficFilter.toLowerCase();
   const logs = current.logs || [];
   if (trafficTab === "recorded") {
-    const isRecording = Boolean(current.recording);
     const sourceList = (recPaused && recFrozenList) ? recFrozenList : (current.recordedDomains || []);
     const allGroups = sourceList.filter(g =>
       !needle || g.base.includes(needle) || (g.hosts || []).some(h => h.host.includes(needle)));
     const groups = hideExistingRec ? allGroups.filter(g => !findDomainMatch(g.base)) : allGroups;
-    const toggleRecBtn = button(isRecording ? "Стоп" : "Старт", async () => {
-      const next = !isRecording;
-      recPaused = false;
-      recFrozenList = null;
-      await run({action: "toggle-domain-record", enabled: next}, next ? "Запись доменов включена" : "Запись доменов остановлена");
-    }, isRecording ? undefined : "primary");
-    toggleRecBtn.disabled = !current.running;
     const pauseBtn = button(recPaused ? "Продолжить" : "Пауза", () => {
       if (recPaused) {
         recPaused = false;
@@ -2788,7 +3447,7 @@ function trafficBody() {
       }
       $("traffic-body").replaceChildren(trafficBody());
     });
-    pauseBtn.disabled = !current.running || !isRecording;
+    pauseBtn.disabled = !current.running;
     const recordBtn = button("", async () => {
       selectedRecRules.clear();
       recPaused = false;
@@ -2809,25 +3468,16 @@ function trafficBody() {
       $("traffic-body").replaceChildren(trafficBody());
     });
     const hideLabel = children(element("label", undefined, "rec-toggle"), hideCb, element("span", "Скрыть добавленные"));
-    const statusText = !current.running
-      ? "Подключите RoutePanel для записи доменов"
-      : (!isRecording
-          ? `Запись выключена · сохранено: ${groups.length}`
-          : (recPaused ? `На паузе · показано ${groups.length} из ${allGroups.length}` : `Запись активна · доменов: ${groups.length}`));
     const bar = children(element("div", undefined, "rec-bar"),
-      toggleRecBtn,
       pauseBtn,
-      recordBtn,
       addBtn,
       hideLabel,
-      element("small", statusText, "muted"));
+      recordBtn);
     wrapper.append(bar);
     if (!groups.length) {
       wrapper.append(element("p", hideExistingRec && allGroups.length
         ? "Все записанные домены уже добавлены в правила."
-        : (!isRecording
-            ? "Запись доменов выключена по умолчанию. Нажмите «Старт», когда нужно отследить домены."
-            : "Пока нет записанных доменов. Откройте нужный сайт (например, банк) — домены появятся здесь."), "muted"));
+        : "Пока нет записанных доменов. Откройте нужный сайт (например, банк) — домены появятся здесь.", "muted"));
       return wrapper;
     }
     for (const g of groups) {
@@ -2963,18 +3613,18 @@ function traffic() {
       notify("В журнале пока нет записей",true);
       return;
     }
-    download({name:dns ? "routepanel-dns.txt" : "routepanel-connections.txt",text:entries.join("\n")});
+    download({name:dns ? "rift-dns.txt" : "rift-connections.txt",text:entries.join("\n")});
   });
   return [panel(undefined,children(element("div",undefined,"toolbar"),kind,filter,exportLog),host)];
 }
 
 function settings() {
-  const s = model.settings;
-  const capture = select(captureLabels,s.capture,value => run({action:"listen",value}));
+  const s = model.settings || {};
+  const capture = select(captureLabels, s.capture, value => run({action: "listen", value}));
   capture.disabled = Boolean(current.running);
   const savePerf = patch => run({
-    action:"perf-settings",
-    perf:{
+    action: "perf-settings",
+    perf: {
       debugLog: Boolean(s.debugLog),
       disableHttpProxy: Boolean(s.disableHttpProxy),
       dnsStrategy: s.dnsStrategy || "prefer_ipv4",
@@ -2982,24 +3632,24 @@ function settings() {
       tunMtu: Number(s.tunMtu) || 1400,
       ...patch
     }
-  }, current.running ? "Сохранено. Переподключите RoutePanel для применения." : "Настройки производительности сохранены");
+  }, current.running ? "Сохранено. Переподключите Rift для применения." : "Настройки производительности сохранены");
   const dnsStrategy = select(
-    {prefer_ipv4:"Сначала IPv4 (быстрее на Windows)",ipv4_only:"Только IPv4",prefer_ipv6:"Сначала IPv6"},
+    {prefer_ipv4: "Сначала IPv4 (быстрее на Windows)", ipv4_only: "Только IPv4", prefer_ipv6: "Сначала IPv6"},
     s.dnsStrategy || "prefer_ipv4",
-    value => savePerf({dnsStrategy:value})
+    value => savePerf({dnsStrategy: value})
   );
   const fastHttp = element("input");
   fastHttp.type = "checkbox";
   fastHttp.checked = Boolean(s.disableHttpProxy);
-  fastHttp.addEventListener("change",() => savePerf({disableHttpProxy:fastHttp.checked}));
+  fastHttp.addEventListener("change", () => savePerf({disableHttpProxy: fastHttp.checked}));
   const debugLog = element("input");
   debugLog.type = "checkbox";
   debugLog.checked = Boolean(s.debugLog);
-  debugLog.addEventListener("change",() => savePerf({debugLog:debugLog.checked}));
-  const tunStack = select({mixed:"Mixed (рекомендуется)",system:"System (быстрее для TCP)",gvisor:"gVisor"},
-    s.tunStack || "mixed", value => savePerf({tunStack:value}));
-  const tunMtu = select({"1400":"1400 (рекомендуется)","1500":"1500","9000":"9000"},
-    String(s.tunMtu || 1400), value => savePerf({tunMtu:Number(value)}));
+  debugLog.addEventListener("change", () => savePerf({debugLog: debugLog.checked}));
+  const tunStack = select({mixed: "Mixed (рекомендуется)", system: "System (быстрее для TCP)", gvisor: "gVisor"},
+    s.tunStack || "mixed", value => savePerf({tunStack: value}));
+  const tunMtu = select({"1400": "1400 (рекомендуется)", "1500": "1500", "9000": "9000"},
+    String(s.tunMtu || 1400), value => savePerf({tunMtu: Number(value)}));
   const autoStart = element("input");
   autoStart.type = "checkbox";
   autoStart.checked = Boolean(s.autoStart);
@@ -3020,20 +3670,40 @@ function settings() {
     value === "0" ? "Автообновление подписок выключено" : `Автообновление подписок: каждые ${value} ч.`,
     true
   ));
+
+  const currentSpeedUnit = getSpeedUnit();
+  const speedSeg = element("div", undefined, "segmented-control");
+  speedSeg.setAttribute("role", "group");
+  speedSeg.setAttribute("aria-label", "Единицы измерения скорости");
+  for (const [val, label, hint] of [
+    ["bytes", "Байты", "КБ/с · МБ/с"],
+    ["bits", "Биты", "Кбит/с · Мбит/с"]
+  ]) {
+    const segBtn = button(label, () => {
+      if (getSpeedUnit() === val) return;
+      setSpeedUnit(val, true);
+      notify(`Единицы скорости: ${label.toLowerCase()} (${hint})`, false, true);
+      render();
+    }, "seg-btn" + (currentSpeedUnit === val ? " active" : ""));
+    segBtn.setAttribute("aria-pressed", String(currentSpeedUnit === val));
+    segBtn.title = hint;
+    speedSeg.append(segBtn);
+  }
+
   const currentAppIcon = s.appIcon || "dark";
   const iconChoices = children(element("div", undefined, "app-icon-picker"),
     ...[["dark", "Тёмная"], ["light", "Светлая"], ["blue", "Синяя"], ["metal", "Металл"]].map(([key, label]) => {
-      const img = element("img");
-      img.src = appIconPaths[key];
-      img.alt = label;
-      img.width = 28;
-      img.height = 28;
+      const preview = element("span", undefined, "app-icon-preview");
+      preview.setAttribute("aria-hidden", "true");
+      preview.append(createRiftLogoSvg(key, 36));
+      const textEl = element("span", label, "app-icon-label");
       const btn = children(
         element("button", undefined, "app-icon-opt" + (currentAppIcon === key ? " active" : "")),
-        img,
-        element("span", label)
+        preview,
+        textEl
       );
       btn.type = "button";
+      btn.setAttribute("aria-pressed", String(currentAppIcon === key));
       btn.addEventListener("click", () => {
         applyAppIcon(key);
         run({action: "app-icon", value: key}, `Иконка изменена: ${label}`, true);
@@ -3041,119 +3711,165 @@ function settings() {
       return btn;
     })
   );
+  const iconRow = children(element("div", undefined, "setting setting-stack"),
+    element("span", "Иконка приложения"),
+    iconChoices
+  );
+
   const currentVer = $("app-version-pill")?.dataset.version || availableUpdate?.currentVersion || "1.1.4";
   const updateStatusText = availableUpdate?.available
     ? `Доступна новая версия v${availableUpdate.latestVersion}`
     : `Текущая версия v${currentVer}`;
-  const updateCard = panel("Обновления",
-    children(element("div", undefined, "setting"),
-      children(element("div", undefined, "update-meta"),
-        element("span", updateStatusText, availableUpdate?.available ? "update-available-text" : "muted")
-      ),
-      button(availableUpdate?.available ? `Обновить до v${availableUpdate.latestVersion}` : "Проверить", async () => {
+
+  const appCard = panel("Приложение и внешний вид",
+    setting("Единицы измерения скорости", speedSeg),
+    iconRow,
+    setting("Запускать Rift вместе с Windows", autoStart),
+    setting("Автообновление подписок", subInterval)
+  );
+  appCard.classList.add("settings-card");
+
+  const netCard = panel("Сеть и производительность",
+    setting("Режим подключения", capture),
+    setting("Стратегия DNS", dnsStrategy),
+    setting("Стек TUN", tunStack),
+    setting("MTU для TUN", tunMtu),
+    setting("Быстрый прокси (без HTTP Rewrite / User-Agent)", fastHttp),
+    setting("Подробный debug-журнал ядра (снижает скорость)", debugLog),
+    element("p", "TUN запускается с правами администратора. Локальный режим открывает прокси на 127.0.0.1.", "setting-note")
+  );
+  netCard.classList.add("settings-card");
+
+  const updateRow = children(element("div", undefined, "setting"),
+    children(element("div", undefined, "update-meta"),
+      element("span", updateStatusText, availableUpdate?.available ? "update-available-text" : "muted")
+    ),
+    button(availableUpdate?.available ? `Обновить до v${availableUpdate.latestVersion}` : "Проверить обновления", async () => {
+      try {
+        if (availableUpdate?.available) {
+          notify(`Скачивание v${availableUpdate.latestVersion}… Приложение перезапустится автоматически.`, false, true);
+          await api("/api/action", {action: "apply-update"}, 95000);
+          setTimeout(() => window.close(), 150);
+          return;
+        }
+        const info = await api("/api/action", {action: "check-update"}, 12000);
+        availableUpdate = info;
+        if (info.available) {
+          notify(`Найдена новая версия v${info.latestVersion}! Нажмите «Обновить» для установки.`, false, true);
+          render();
+        } else {
+          notify(`Установлена последняя версия v${info.currentVersion}`, false, true);
+        }
+      } catch (err) {
+        notify(err.message, true);
+      }
+    }, availableUpdate?.available ? "primary" : undefined)
+  );
+
+  const backupImportBtn = button("Импорт бэкапа", async () => {
+    try {
+      const res = await api("/api/action", {action: "import-backup-file"});
+      if (res?.cancelled) return;
+      if (!res?.fallback) {
+        await updateState();
+        await pollRuntime();
+        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+        return;
+      }
+    } catch (err) {
+      notify(err.message || "Ошибка импорта бэкапа", true, true);
+      return;
+    }
+    const picker = input("file", "");
+    picker.accept = ".json,application/json";
+    picker.onchange = async () => {
+      const file = picker.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = await act({action: "import-backup", text}, null);
+        notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
+      } catch (err) {
+        notify(err.message || "Ошибка импорта бэкапа", true, true);
+      }
+    };
+    picker.click();
+  }, "primary");
+
+  const backupExportBtn = button("Экспорт бэкапа", async () => {
+    try {
+      const res = await api("/api/action", {action: "export-backup"});
+      if (res?.cancelled) return;
+      if (res?.saved) {
+        notify(`Резервная копия сохранена: ${res.path}`, false, true);
+        return;
+      }
+      if (res?.fallback && typeof res.text === "string") {
+        await download({name: res.name || "rift-backup.json", text: res.text});
+        return;
+      }
+      const resp = await (window.__rpFetch || window.fetch)("/api/backup");
+      if (!resp.ok) throw new Error("Не удалось выгрузить бэкап");
+      const text = await resp.text();
+      await download({name: "rift-backup.json", text});
+    } catch (err) {
+      notify(err.message || "Ошибка экспорта бэкапа", true, true);
+    }
+  });
+
+  const systemCard = panel("Система и резервная копия",
+    updateRow,
+    setting("Резервная копия", children(element("div", undefined, "actions"), backupImportBtn, backupExportBtn)),
+    children(element("div", undefined, "actions"),
+      button("Ярлык на рабочем столе", async () => {
         try {
-          if (availableUpdate?.available) {
-            notify(`Скачивание v${availableUpdate.latestVersion}… Приложение перезапустится автоматически.`, false, true);
-            await api("/api/action", {action: "apply-update"}, 95000);
-            setTimeout(() => window.close(), 150);
-            return;
-          }
-          const info = await api("/api/action", {action: "check-update"}, 12000);
-          availableUpdate = info;
-          if (info.available) {
-            notify(`Найдена новая версия v${info.latestVersion}! Нажмите «Обновить» для установки.`, false, true);
-            render();
-          } else {
-            notify(`Установлена последняя версия v${info.currentVersion}`, false, true);
-          }
+          await api("/api/action", {action: "create-shortcut"});
+          notify("Ярлык Rift создан на рабочем столе", false, true);
         } catch (err) {
           notify(err.message, true);
         }
-      }, availableUpdate?.available ? "primary" : undefined)
+      }),
+      button("Завершить Rift", async () => {
+        await api("/api/action", {action: "quit"});
+        setTimeout(() => window.close(), 150);
+      }, "danger")
     )
   );
-  const backupCard = panel("Резервная копия",
-    children(element("div", undefined, "actions"),
-      button("Импорт бэкапа", async () => {
-        try {
-          const res = await api("/api/action", {action: "import-backup-file"});
-          if (res?.cancelled) return;
-          if (!res?.fallback) {
-            await updateState();
-            await pollRuntime();
-            notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
-            return;
-          }
-        } catch (err) {
-          notify(err.message || "Ошибка импорта бэкапа", true, true);
-          return;
-        }
-        const picker = input("file", "");
-        picker.accept = ".json,application/json";
-        picker.onchange = async () => {
-          const file = picker.files?.[0];
-          if (!file) return;
-          try {
-            const text = await file.text();
-            const res = await act({action: "import-backup", text}, null);
-            notify(`Импортировано: серверов ${res.profiles ?? 0}, подписок ${res.subscriptions ?? 0}, файлов ${res.documents ?? 0}`, false, true);
-          } catch (err) {
-            notify(err.message || "Ошибка импорта бэкапа", true, true);
-          }
-        };
-        picker.click();
-      }, "primary"),
-      button("Экспорт бэкапа", async () => {
-        try {
-          const res = await api("/api/action", {action: "export-backup"});
-          if (res?.cancelled) return;
-          if (res?.saved) {
-            notify(`Резервная копия сохранена: ${res.path}`, false, true);
-            return;
-          }
-          if (res?.fallback && typeof res.text === "string") {
-            await download({name: res.name || "routepanel-backup.json", text: res.text});
-            return;
-          }
-          const resp = await (window.__rpFetch || window.fetch)("/api/backup");
-          if (!resp.ok) throw new Error("Не удалось выгрузить бэкап");
-          const text = await resp.text();
-          await download({name: "routepanel-backup.json", text});
-        } catch (err) {
-          notify(err.message || "Ошибка экспорта бэкапа", true, true);
-        }
-      })
-    )
-  );
-  return [
-    updateCard,
-    backupCard,
-    panel("Трафик Windows",setting("Режим подключения",capture),
-      element("p","TUN запускается с правами администратора. Локальный режим открывает прокси на 127.0.0.1.","muted")),
-    panel("Приложение и подписки",
-      setting("Запускать RoutePanel вместе с Windows", autoStart),
-      setting("Автообновление подписок", subInterval),
-      setting("Иконка приложения", iconChoices),
-      children(element("div", undefined, "actions"),
-        button("Ярлык на рабочем столе", async () => {
-          try {
-            await api("/api/action", {action: "create-shortcut"});
-            notify("Ярлык RoutePanel создан на рабочем столе", false, true);
-          } catch (err) {
-            notify(err.message, true);
-          }
-        }),
-        button("Завершить RoutePanel",async () => {
-          await api("/api/action",{action:"quit"});
-          setTimeout(() => window.close(), 150);
-        }))),
-    panel("Производительность",
-      setting("Стратегия DNS",dnsStrategy),
-      setting("Быстрый прокси (без перехвата HTTP Rewrite / User-Agent)",fastHttp),
-      setting("Подробный debug-журнал ядра (снижает скорость)",debugLog),
-      setting("Стек TUN",tunStack),
-      setting("MTU для TUN",tunMtu))
-  ];
+  systemCard.classList.add("settings-card");
+
+  const tabsBar = element("div", undefined, "settings-tabs");
+  tabsBar.setAttribute("role", "tablist");
+  tabsBar.setAttribute("aria-label", "Категории настроек");
+  for (const [id, title] of [
+    ["all", "Все"],
+    ["app", "Приложение"],
+    ["network", "Сеть и TUN"],
+    ["system", "Система"]
+  ]) {
+    const tabBtn = button(title, () => {
+      if (settingsTab === id) return;
+      settingsTab = id;
+      render();
+    }, "settings-tab" + (settingsTab === id ? " active" : ""));
+    tabBtn.setAttribute("role", "tab");
+    tabBtn.setAttribute("aria-selected", String(settingsTab === id));
+    tabsBar.append(tabBtn);
+  }
+
+  const grid = element("div", undefined, "settings-grid" + (settingsTab === "all" ? "" : " single"));
+  if (settingsTab === "all") {
+    const leftCol = children(element("div", undefined, "settings-col"), appCard, systemCard);
+    const rightCol = children(element("div", undefined, "settings-col"), netCard);
+    grid.append(leftCol, rightCol);
+  } else if (settingsTab === "app") {
+    grid.append(appCard);
+  } else if (settingsTab === "network") {
+    grid.append(netCard);
+  } else {
+    grid.append(systemCard);
+  }
+
+  return [children(element("div", undefined, "settings-shell"), tabsBar, grid)];
 }
 
 let lastRenderedPage = null;
@@ -3165,6 +3881,10 @@ function render() {
     ? ($("content")?.querySelector(".rg-groups-scroll")?.scrollTop || 0) : 0;
   lastRenderedPage = page;
 
+  if (globeMountRafId) {
+    cancelAnimationFrame(globeMountRafId);
+    globeMountRafId = 0;
+  }
   if (page !== "home" && window.RouteGlobe) window.RouteGlobe.unmount();
   if (page !== "routing") stopRoutingPulses();
   $("page-title").textContent = titles[page];
@@ -3194,10 +3914,13 @@ function render() {
 
     toolbar.append(pingAllBtn, addServerBtn);
   }
-  if (page === "routing") toolbar.append(
-    button("+ Из логов", () => { trafficTab = "recorded"; goTo("traffic"); }),
-    button("+ Правило вручную", () => manualRuleDialog(null)),
-    button("+ Новая группа", () => ruleGroupDialog(null), "primary"));
+  if (page === "routing") {
+    const addGroupBtn = button("", () => ruleGroupDialog(null), "primary icon");
+    addGroupBtn.title = "Новая группа";
+    addGroupBtn.setAttribute("aria-label", "Новая группа");
+    addGroupBtn.append(plusSvgIcon());
+    toolbar.append(addGroupBtn);
+  }
   if (page === "config") toolbar.append(button("Новый файл",newConfig),button("Импорт по ссылке",importConfigLink),
     button("Импорт файлов",importFiles,"primary"));
   const view = {home,servers,routing,config:configurations,traffic,settings}[page]();
@@ -3216,13 +3939,21 @@ function render() {
 }
 
 let connectingPollTimer = 0;
+let pollGen = 0;
+let pollAbortController = null;
 async function pollRuntime() {
+  if (disconnectingUi) return;
   if (connectingPollTimer) {
     clearTimeout(connectingPollTimer);
     connectingPollTimer = 0;
   }
+  const myGen = ++pollGen;
+  if (pollAbortController) pollAbortController.abort();
+  const ac = new AbortController();
+  pollAbortController = ac;
   try {
-    const next = await api(`/api/runtime?view=${encodeURIComponent(page)}&tab=${encodeURIComponent(trafficTab)}`);
+    const next = await api(`/api/runtime?view=${encodeURIComponent(page)}&tab=${encodeURIComponent(trafficTab)}`, undefined, undefined, ac.signal);
+    if (myGen !== pollGen || disconnectingUi) return;
     const prevStatus = current.status || (current.running ? "connected" : "disconnected");
     const nextStatus = next.status || (next.running ? "connected" : "disconnected");
     const changed = Boolean(current.running) !== Boolean(next.running) || prevStatus !== nextStatus;
@@ -3237,8 +3968,11 @@ async function pollRuntime() {
     lastTraffic.downMbps = (downBps * 8) / 1_000_000;
     lastTraffic.upMbps = (upBps * 8) / 1_000_000;
     current = next;
+    if (!next.running && nextStatus !== "connected" && (prevStatus === "connected" || !userGeo)) {
+      ensureUserGeo(true);
+    }
     syncShell();
-    if (nextStatus === "connecting") {
+    if (nextStatus === "connecting" && !isUiHidden()) {
       connectingPollTimer = setTimeout(() => {
         connectingPollTimer = 0;
         pollRuntime();
@@ -3264,14 +3998,17 @@ async function pollRuntime() {
       if (tel) {
         const vals = tel.querySelectorAll(".metric-value");
         const subs = tel.querySelectorAll(".metric-sub");
-        if (vals[0]) vals[0].textContent = next.running ? formatSpeed(downBps) : "0 Кбит/с";
+        if (vals[0]) vals[0].textContent = formatSpeed(next.running ? downBps : 0);
         if (subs[0]) subs[0].textContent = next.running ? `${bytes(downTotal)} за сессию` : "Нет активной сессии";
-        if (vals[1]) vals[1].textContent = next.running ? formatSpeed(upBps) : "0 Кбит/с";
+        if (vals[1]) vals[1].textContent = formatSpeed(next.running ? upBps : 0);
         if (subs[1]) subs[1].textContent = next.running ? `${bytes(upTotal)} за сессию` : "Нет активной сессии";
       }
     }
-  } catch {
+  } catch (err) {
+    if (err?.name === "AbortError" || myGen !== pollGen) return;
     if ($("side-status")) $("side-status").textContent = "Приложение отключено";
+  } finally {
+    if (pollAbortController === ac) pollAbortController = null;
   }
 }
 
@@ -3315,7 +4052,11 @@ function applyTheme(theme, persist = false) {
   const next = isDark ? "dark" : "light";
   document.documentElement.dataset.theme = next;
   const btn = $("theme-toggle");
-  if (btn) btn.replaceChildren(themeSvgIcon(isDark));
+  if (btn) {
+    btn.replaceChildren(themeSvgIcon(isDark));
+    btn.removeAttribute("title");
+    btn.dataset.tooltip = isDark ? "Светлая тема" : "Тёмная тема";
+  }
   try { localStorage.setItem("rp-theme", next); } catch {}
   if (window.RouteGlobe && typeof window.RouteGlobe.redraw === "function") {
     window.RouteGlobe.redraw();
@@ -3324,36 +4065,10 @@ function applyTheme(theme, persist = false) {
     api("/api/action", {action: "theme", value: next}).catch(() => {});
   }
 }
-applyTheme(document.documentElement.dataset.theme || (() => { try { return localStorage.getItem("rp-theme") || "light"; } catch { return "light"; } })(), false);
+applyTheme(document.documentElement.dataset.theme || (() => { try { return localStorage.getItem("rp-theme") || "dark"; } catch { return "dark"; } })(), false);
 $("theme-toggle")?.addEventListener("click", () => {
   applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
   if (page === "routing") render();
-});
-
-function applySidebarCollapsed(collapsed, persist = false) {
-  const shell = $("app-shell") || document.querySelector(".app-shell");
-  const toggleBtn = $("sidebar-toggle");
-  const isCollapsed = Boolean(collapsed);
-  if (shell) shell.classList.toggle("sidebar-collapsed", isCollapsed);
-  if (toggleBtn) {
-    const label = isCollapsed ? "Развернуть боковую панель" : "Свернуть боковую панель";
-    toggleBtn.title = label;
-    toggleBtn.setAttribute("aria-label", label);
-    toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
-  }
-  if (persist) {
-    try { localStorage.setItem("rp-sidebar-collapsed", isCollapsed ? "1" : "0"); } catch {}
-    // Keep 3D globe canvas cleanly sized during and after the 220ms grid-template-columns transition
-    setTimeout(() => window.dispatchEvent(new Event("resize")), 120);
-    setTimeout(() => window.dispatchEvent(new Event("resize")), 245);
-  }
-}
-applySidebarCollapsed((() => {
-  try { return localStorage.getItem("rp-sidebar-collapsed") === "1"; } catch { return false; }
-})(), false);
-$("sidebar-toggle")?.addEventListener("click", () => {
-  const shell = $("app-shell") || document.querySelector(".app-shell");
-  applySidebarCollapsed(!(shell && shell.classList.contains("sidebar-collapsed")), true);
 });
 
 $("power-toggle")?.addEventListener("click", toggleConnection);
@@ -3370,7 +4085,7 @@ window.addEventListener("resize", () => {
 });
 
 setInterval(() => {
-  if (!document.hidden && current.running && $("session-timer")) $("session-timer").textContent = formatDuration(current.startedAt);
+  if (!isUiHidden() && current.running && $("session-timer")) $("session-timer").textContent = formatDuration(current.startedAt);
 }, 1000);
 
 for (const nav of document.querySelectorAll("nav button")) {
@@ -3385,7 +4100,7 @@ async function checkUpdatesSilent() {
     const info = await api("/api/action", {action: "check-update"}, 12000);
     if (info?.available) {
       availableUpdate = info;
-      notify(`Доступно обновление RoutePanel v${info.latestVersion} (откройте Настройки → Обновить)`, false, true);
+      notify(`Доступно обновление Rift v${info.latestVersion} (откройте Настройки → Обновить)`, false, true);
       if (page === "settings") render();
     }
   } catch {}
@@ -3406,17 +4121,23 @@ async function autoPingUnmeasured() {
 const isUiHidden = () => Boolean(document.hidden || window.__rpWindowHidden);
 
 // Auto-refresh active server latency every 15s while connected and visible
+let autoPingInFlight = false;
 setInterval(async () => {
-  if (!current.running || isUiHidden() || pending) return;
+  if (!current.running || isUiHidden() || pending || autoPingInFlight) return;
   const active = activeProfileObj();
   if (!active) return;
-  await pingProfile(active, null);
-  const el = $("home-ping-val");
-  if (el && current.running) {
-    const fresh = delays.get(active.id);
-    el.textContent = fresh ? (fresh === "ошибка" ? "Ошибка" : fresh) : "—";
+  autoPingInFlight = true;
+  try {
+    await pingProfile(active, null);
+    const el = $("home-ping-val");
+    if (el && current.running) {
+      const fresh = delays.get(active.id);
+      el.textContent = fresh ? (fresh === "ошибка" ? "Ошибка" : fresh) : "—";
+    }
+    if (window.RouteGlobe) window.RouteGlobe.update(buildGlobePayload(active, true));
+  } finally {
+    autoPingInFlight = false;
   }
-  if (window.RouteGlobe) window.RouteGlobe.update(buildGlobePayload(active, true));
 }, 15000);
 
 (async () => {
@@ -3441,3 +4162,4 @@ setInterval(async () => {
     notify(error.message,true);
   }
 })();
+

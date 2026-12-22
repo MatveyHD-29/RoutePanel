@@ -24,6 +24,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -91,6 +93,10 @@ class RoutePanelVpnService : VpnService() {
             }
         }
 
+        fun measureProxyDelay(nodeTag: String): Int {
+            return activeInstance?.measureDelayInternal(nodeTag) ?: 0
+        }
+
         fun setDomainRecording(context: Context, enabled: Boolean) {
             if (!_runtime.value.connected) return
             _runtime.value = _runtime.value.copy(recordingDomains = enabled)
@@ -107,8 +113,10 @@ class RoutePanelVpnService : VpnService() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val startMutex = Mutex()
     private var tunInterface: ParcelFileDescriptor? = null
     private var coreProcess: Process? = null
+    private var logJob: Job? = null
     private var pollJob: Job? = null
     private var trafficJob: Job? = null
     private var recordJob: Job? = null
@@ -196,7 +204,8 @@ class RoutePanelVpnService : VpnService() {
         if (activeInstance === this) activeInstance = null
         startJob?.cancel()
         startJob = null
-        scope.launch { stopVpnInternal() }
+        stopVpnInternal()
+        scope.cancel()
         super.onDestroy()
     }
 
@@ -219,13 +228,13 @@ class RoutePanelVpnService : VpnService() {
         runCatching { RoutePanelTileService.requestUpdate(applicationContext) }
     }
 
-    private suspend fun startVpn() {
+    private suspend fun startVpn() = startMutex.withLock {
         stopVpnInternal()
         _runtime.value = RuntimeState(connecting = true)
         notifyExternalUi()
         try {
             withTimeout(20_000L) {
-                val repo = AppRepository(applicationContext)
+                val repo = AppRepository.getInstance(applicationContext)
                 val state = repo.state.value
                 routeLabels = buildMap {
                     put("direct", "DIRECT")
@@ -256,7 +265,8 @@ class RoutePanelVpnService : VpnService() {
                 val proc = pb.start()
                 coreProcess = proc
 
-                scope.launch {
+                logJob?.cancel()
+                logJob = scope.launch {
                     runCatching {
                         proc.inputStream.bufferedReader().useLines { lines ->
                             lines.forEach { rawLine ->
@@ -722,6 +732,8 @@ class RoutePanelVpnService : VpnService() {
             trafficJob = null
             pollJob?.cancel()
             pollJob = null
+            logJob?.cancel()
+            logJob = null
             liveDownMbps = 0.0
             liveUpMbps = 0.0
             totalDownBytes = 0L
@@ -742,21 +754,33 @@ class RoutePanelVpnService : VpnService() {
                     }
                 }
             }
+            runCatching { File(filesDir, "sing-box-config.json").delete() }
+            runCatching { File(filesDir, "tproxy.yml").delete() }
         }
     }
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
 
-    private fun callClashGet(path: String): String? = runCatching {
+    private fun measureDelayInternal(nodeTag: String): Int {
+        if (apiPort <= 0 || apiSecret.isEmpty() || coreProcess?.isAlive != true) return 0
+        val encoded = java.net.URLEncoder.encode(nodeTag, "UTF-8")
+        val raw = callClashGet("/proxies/$encoded/delay?url=https://www.gstatic.com/generate_204&timeout=4000", readTimeoutMs = 4500)
+            ?: return 0
+        return runCatching { JSONObject(raw).optInt("delay", 0) }.getOrDefault(0)
+    }
+
+    private fun callClashGet(path: String, readTimeoutMs: Int = 3000): String? = runCatching {
         val conn = (URL("http://127.0.0.1:$apiPort$path").openConnection() as HttpURLConnection).apply {
             connectTimeout = 2000
-            readTimeout = 3000
+            readTimeout = readTimeoutMs
             setRequestProperty("Authorization", "Bearer $apiSecret")
         }
-        val ok = conn.responseCode in 200..299
-        val body = if (ok) conn.inputStream.bufferedReader().use { it.readText() } else null
-        conn.disconnect()
-        body
+        try {
+            val ok = conn.responseCode in 200..299
+            if (ok) conn.inputStream.bufferedReader().use { it.readText() } else null
+        } finally {
+            conn.disconnect()
+        }
     }.getOrNull()
 
     private fun callClashPut(path: String, jsonBody: String) = runCatching {
@@ -768,9 +792,12 @@ class RoutePanelVpnService : VpnService() {
             setRequestProperty("Authorization", "Bearer $apiSecret")
             setRequestProperty("Content-Type", "application/json")
         }
-        conn.outputStream.use { it.write(jsonBody.toByteArray()) }
-        conn.responseCode
-        conn.disconnect()
+        try {
+            conn.outputStream.use { it.write(jsonBody.toByteArray()) }
+            conn.responseCode
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun updateNotification(text: String) {
@@ -782,7 +809,7 @@ class RoutePanelVpnService : VpnService() {
         val mgr = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && mgr.getNotificationChannel(CHANNEL_ID) == null) {
             mgr.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "RoutePanel VPN", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, "Rift VPN", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val openIntent = PendingIntent.getActivity(
@@ -805,7 +832,7 @@ class RoutePanelVpnService : VpnService() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("RoutePanel")
+            .setContentTitle("Rift")
             .setContentText(status)
             .setSmallIcon(com.routepanel.android.R.drawable.ic_qs_routepanel)
             .setContentIntent(openIntent)

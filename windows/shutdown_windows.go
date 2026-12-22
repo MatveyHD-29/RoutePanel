@@ -35,7 +35,7 @@ const (
 
 func closeAppWindows() {
 	className, _ := syscall.UTF16PtrFromString("Chrome_WidgetWin_1")
-	title, _ := syscall.UTF16PtrFromString("RoutePanel")
+	title, _ := syscall.UTF16PtrFromString("Rift")
 	for i := 0; i < 8; i++ {
 		hwnd, _, _ := findWindowW.Call(uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(title)))
 		if hwnd == 0 {

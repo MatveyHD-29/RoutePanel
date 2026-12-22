@@ -38,7 +38,7 @@ func installBundle(dir string) (string, error) {
 		}
 		if name == "" || filepath.Base(name) != name || filepath.VolumeName(name) != "" ||
 			strings.ContainsAny(name, `:/\`) || !entry.Mode().IsRegular() {
-			return "", fmt.Errorf("некорректный файл в комплекте RoutePanel")
+			return "", fmt.Errorf("некорректный файл в комплекте Rift")
 		}
 		if err := unpackAsset(targetDir, name, entry); err != nil {
 			return "", err

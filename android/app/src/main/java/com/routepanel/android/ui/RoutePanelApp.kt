@@ -5,11 +5,17 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -28,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AltRoute
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -173,9 +180,20 @@ fun RoutePanelApp(
             for (sub in repository.state.value.subscriptions) {
                 val last = runCatching { java.time.Instant.parse(sub.updated).toEpochMilli() }.getOrDefault(0L)
                 if (System.currentTimeMillis() - last >= intervalMs) {
-                    runCatching { repository.refreshSubscription(sub.id) }
+                    try {
+                        repository.refreshSubscription(sub.id)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
                 }
             }
+        }
+    }
+
+    LaunchedEffect(runtime.connected) {
+        if (!runtime.connected) {
+            repository.ensureHomeGeo()
         }
     }
 
@@ -231,11 +249,11 @@ fun RoutePanelApp(
         var topBarHeight by remember { mutableStateOf(64.dp) }
         var bottomBarHeight by remember { mutableStateOf(if (isWide) 0.dp else 96.dp) }
         val navItems = listOf(
-            Triple("Главная", Icons.Outlined.Public, 0),
-            Triple("Серверы", Icons.Outlined.Dns, 1),
-            Triple("Правила", Icons.AutoMirrored.Outlined.AltRoute, 2),
-            Triple("Домены", Icons.Outlined.WebAsset, 3),
-            Triple("Настройки", Icons.Outlined.Settings, 4)
+            Pair("Главная", 0),
+            Pair("Серверы", 1),
+            Pair("Правила", 2),
+            Pair("Логи", 3),
+            Pair("Настройки", 4)
         )
         val pageBgColor = p.page
         val bgBackdrop = rememberLayerBackdrop {
@@ -293,36 +311,35 @@ fun RoutePanelApp(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                navItems.forEach { (label, icon, idx) ->
+                                navItems.forEach { (label, idx) ->
                                     val active = tab == idx
-                                    val activeColor = Color(0xFF4F94FF)
-                                    val tint = if (active) activeColor else p.muted
+                                    val tint = if (active) p.navActiveInk else p.muted
                                     Column(
                                         modifier = Modifier
                                             .width(64.dp)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(RoundedCornerShape(RiftRadius.Card))
+                                            .background(if (active) p.navActiveBg else Color.Transparent)
+                                            .border(
+                                                if (active) 1.dp else 0.dp,
+                                                if (active) p.navActiveBorder else Color.Transparent,
+                                                RoundedCornerShape(RiftRadius.Card)
+                                            )
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
                                                 onClick = { tab = idx }
                                             )
-                                            .padding(vertical = 6.dp),
+                                            .padding(vertical = 7.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Icon(icon, label, Modifier.size(21.dp), tint = tint)
+                                        RiftNavIcon(idx = idx, tint = tint, size = 21.dp)
                                         Text(
                                             label,
                                             fontSize = 10.sp,
                                             maxLines = 1,
                                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                             color = tint
-                                        )
-                                        Box(
-                                            Modifier
-                                                .size(4.dp)
-                                                .clip(CircleShape)
-                                                .background(if (active) activeColor else Color.Transparent)
                                         )
                                     }
                                 }
@@ -402,9 +419,9 @@ fun RoutePanelApp(
                         onUpdateInfo = { availableUpdate = it },
                         repository = repository,
                         onImportFull = { importFileLauncher.launch(arrayOf("*/*")) },
-                        onExportFull = { exportFileLauncher.launch("routepanel-backup.json") },
+                        onExportFull = { exportFileLauncher.launch("rift-backup.json") },
                         onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
-                        onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "routepanel.conf" }) },
+                        onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
                         onChangeLauncherIcon = onChangeLauncherIcon,
                         onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                     )
@@ -440,7 +457,7 @@ fun RoutePanelApp(
                 ) {
                     RoutePanelLogo(style = state.appIcon, size = 24.dp)
                     Text(
-                        "RoutePanel",
+                        "Rift",
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
                         color = p.ink,
@@ -550,10 +567,9 @@ fun RoutePanelApp(
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            navItems.forEach { (label, icon, idx) ->
+                            navItems.forEach { (label, idx) ->
                                 val active = tab == idx
-                                val activeColor = Color(0xFF60A5FA)
-                                val tint = if (active) activeColor else if (p.isDark) Color(0xFFD1D5DB) else p.muted
+                                val tint = if (active) p.navActiveInk else if (p.isDark) Color(0xFFD1D5DB) else p.muted
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
@@ -572,7 +588,7 @@ fun RoutePanelApp(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
                                 ) {
-                                    Icon(icon, label, Modifier.size(21.dp), tint = tint)
+                                    RiftNavIcon(idx = idx, tint = tint, size = 21.dp)
                                     Text(
                                         label,
                                         fontSize = 10.sp,
@@ -698,15 +714,20 @@ private fun SharedGlobeBackdrop(
         }
     }
 
+    val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
+    val homeGeo = geoMap["__home__"]
+    val activePingText = active?.id?.let { pings[it] }?.takeIf { it.isNotBlank() && it != "…" && it != "ошибка" } ?: ""
+    val reducedMotion = !inPreview && RiftMotion.isReducedMotion(context)
     val animatedBgProgress by animateFloatAsState(
         targetValue = if (isHomeTab) 0f else 1f,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
         label = "globe_tab_bg"
     )
+    val zoomDurMs = if (reducedMotion) 0 else (if (runtime.connected) RiftMotion.CONNECT_FLY_MS else RiftMotion.DISCONNECT_FLY_MS).toInt()
     val animatedZoomProgress by animateFloatAsState(
         targetValue = if (runtime.connected) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
+        animationSpec = tween(durationMillis = zoomDurMs, easing = FastOutSlowInEasing),
         label = "globe_connected_zoom"
     )
     val bgProgress = if (inPreview) (if (isHomeTab) 0f else 1f) else animatedBgProgress
@@ -754,6 +775,11 @@ private fun SharedGlobeBackdrop(
                 countryName = geo?.country ?: "",
                 targetLat = geo?.lat ?: 50.1,
                 targetLon = geo?.lon ?: 14.4,
+                homeCountryCode = homeGeo?.countryCode ?: "",
+                homeCountryName = homeGeo?.country ?: "",
+                homeLat = homeGeo?.lat ?: 55.75,
+                homeLon = homeGeo?.lon ?: 37.62,
+                activePingText = activePingText,
                 idleNodes = idleNodes,
                 secondaryNodes = secondaryNodes,
                 horizonFromBottom = horizonFromBottom,
@@ -809,10 +835,27 @@ private fun HomeScreen(
     }
 
     val controlsBlock: @Composable (Modifier) -> Unit = { mod ->
+        val context = LocalContext.current
         val inPreview = LocalInspectionMode.current
+        val scope = rememberCoroutineScope()
+        val reducedMotion = !inPreview && RiftMotion.isReducedMotion(context)
+        var powerTransitioning by remember { mutableStateOf(false) }
+        val isTransitioning = runtime.connecting || powerTransitioning
+        val isConnectedVisual = runtime.connected && !powerTransitioning
+
+        val pulseTransition = rememberInfiniteTransition(label = "power_ring_pulse")
+        val pulsePhase by pulseTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(RiftMotion.POWER_PULSE_MS, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "power_ring_pulse_phase"
+        )
         val animatedGlowAlpha by animateFloatAsState(
-            targetValue = if (runtime.connected) 1f else 0f,
-            animationSpec = tween(420),
+            targetValue = if (isConnectedVisual || isTransitioning) 1f else 0f,
+            animationSpec = tween(if (reducedMotion) 0 else 320),
             label = "power_glow"
         )
         val glowAlpha = if (inPreview) (if (runtime.connected) 1f else 0f) else animatedGlowAlpha
@@ -825,8 +868,8 @@ private fun HomeScreen(
             RpGlassPill(
                 p = p,
                 modifier = Modifier.wrapContentWidth().heightIn(min = 38.dp),
-                color = if (p.isDark) Color(0xCC141A26) else p.glassBg,
-                borderColor = if (p.isDark) Color(0x2EFFFFFF) else p.glassBorder,
+                color = if (p.isDark) Color(0xCC131720) else p.glassBg,
+                borderColor = if (p.isDark) p.lineStrong else p.glassBorder,
                 onClick = onOpenServers
             ) {
                 Row(
@@ -838,7 +881,13 @@ private fun HomeScreen(
                         Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(if (runtime.connected) Color(0xFF4F94FF) else p.muted.copy(alpha = 0.5f))
+                            .background(
+                                when {
+                                    isTransitioning -> p.warn
+                                    runtime.connected -> p.ok
+                                    else -> p.muted.copy(alpha = 0.55f)
+                                }
+                            )
                     )
                     Text(
                         active?.name ?: "Выберите сервер",
@@ -856,114 +905,26 @@ private fun HomeScreen(
                 }
             }
 
-            // Compact glowing Apple-style power button (tactile spring press + specular bevel + radial aura while connected)
+            // Rift power button: clean status ring (off / amber 300ms transition + 1.2s pulse / green active), no solid fill, no floating dot
             val powerInteraction = remember { MutableInteractionSource() }
             val powerPressed by powerInteraction.collectIsPressedAsState()
             val haptic = LocalHapticFeedback.current
             val powerScale by animateFloatAsState(
-                targetValue = if (powerPressed) 0.92f else 1f,
-                animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
+                targetValue = if (powerPressed) 0.93f else 1f,
+                animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
                 label = "power_press_scale"
             )
-            val powerPressBloom by animateFloatAsState(
-                targetValue = if (powerPressed) 1f else 0f,
-                animationSpec = tween(140),
-                label = "power_press_bloom"
-            )
-            val btnBrush = when {
-                runtime.connected -> Brush.verticalGradient(
-                    listOf(Color(0xFF5A9DFF), Color(0xFF2563EB))
-                )
-                runtime.connecting -> Brush.verticalGradient(
-                    listOf(Color(0xFF60A5FA).copy(alpha = 0.78f), Color(0xFF2563EB).copy(alpha = 0.88f))
-                )
-                p.isDark -> Brush.verticalGradient(
-                    listOf(Color(0xFF283142), Color(0xFF161C27))
-                )
-                else -> Brush.verticalGradient(
-                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                )
+            val ringColor = when {
+                isTransitioning -> p.warn
+                isConnectedVisual -> p.ok
+                else -> p.lineStrong
             }
-            val btnRimBrush = when {
-                runtime.connected -> Brush.verticalGradient(
-                    0.0f to Color(0xFFD7F0FF).copy(alpha = 0.85f),
-                    0.45f to Color(0xFF93C5FD).copy(alpha = 0.25f),
-                    1.0f to Color(0xFFBEE1FF).copy(alpha = 0.50f)
-                )
-                runtime.connecting -> Brush.verticalGradient(
-                    listOf(Color(0xFF93C5FD).copy(alpha = 0.65f), Color(0xFF60A5FA).copy(alpha = 0.25f))
-                )
-                else -> Brush.verticalGradient(
-                    0.0f to Color.White.copy(alpha = 0.42f),
-                    0.5f to Color.White.copy(alpha = 0.10f),
-                    1.0f to Color.White.copy(alpha = 0.22f)
-                )
+            val iconTint = when {
+                isTransitioning -> p.warn
+                isConnectedVisual -> p.ok
+                else -> p.ink
             }
-            val powerBackdrop = LocalGlassBackdrop.current
-            val usePowerLiquidGlass = powerBackdrop != null && !inPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            val powerSurfaceMod = if (usePowerLiquidGlass) {
-                val glassTintBrush = when {
-                    runtime.connected -> Brush.verticalGradient(
-                        listOf(Color(0xFF5A9DFF).copy(alpha = 0.62f), Color(0xFF2563EB).copy(alpha = 0.68f))
-                    )
-                    runtime.connecting -> Brush.verticalGradient(
-                        listOf(Color(0xFF60A5FA).copy(alpha = 0.45f), Color(0xFF2563EB).copy(alpha = 0.52f))
-                    )
-                    p.isDark -> Brush.verticalGradient(
-                        listOf(Color(0xFF1F2736).copy(alpha = 0.24f), Color(0xFF0E131D).copy(alpha = 0.32f))
-                    )
-                    else -> Brush.verticalGradient(
-                        listOf(Color(0xFF1E293B).copy(alpha = 0.48f), Color(0xFF0F172A).copy(alpha = 0.56f))
-                    )
-                }
-                Modifier.drawBackdrop(
-                    backdrop = powerBackdrop,
-                    shape = { CircleShape },
-                    highlight = { Highlight.Default },
-                    effects = {
-                        vibrancy()
-                        blur(4.dp.toPx())
-                        lens(
-                            refractionHeight = 16.dp.toPx(),
-                            refractionAmount = 32.dp.toPx(),
-                            depthEffect = true,
-                            chromaticAberration = true
-                        )
-                    },
-                    onDrawSurface = {
-                        drawRect(glassTintBrush)
-                        if (powerPressBloom > 0.01f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0.0f to Color.White.copy(alpha = 0.28f * powerPressBloom),
-                                    0.7f to Color.White.copy(alpha = 0.06f * powerPressBloom),
-                                    1.0f to Color.Transparent,
-                                    center = center,
-                                    radius = size.minDimension * 0.65f
-                                )
-                            )
-                        }
-                    }
-                )
-            } else {
-                Modifier
-                    .clip(CircleShape)
-                    .background(btnBrush)
-                    .drawWithContent {
-                        drawContent()
-                        if (powerPressBloom > 0.01f) {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0.0f to Color.White.copy(alpha = 0.28f * powerPressBloom),
-                                    0.7f to Color.White.copy(alpha = 0.06f * powerPressBloom),
-                                    1.0f to Color.Transparent,
-                                    center = center,
-                                    radius = size.minDimension * 0.65f
-                                )
-                            )
-                        }
-                    }
-            }
+            val innerBg = if (p.isDark) Color(0xE6131720) else Color(0xF5FFFFFF)
             Box(
                 modifier = Modifier
                     .padding(vertical = 4.dp)
@@ -976,12 +937,24 @@ private fun HomeScreen(
                         scaleY = powerScale
                     }
                     .drawBehind {
+                        val baseR = size.minDimension * 0.5f
+                        if (isTransitioning && !reducedMotion) {
+                            val expand = pulsePhase * 14.dp.toPx()
+                            val pulseAlpha = (1f - pulsePhase) * 0.62f
+                            drawCircle(
+                                color = p.warn.copy(alpha = pulseAlpha),
+                                radius = baseR + expand,
+                                center = center,
+                                style = Stroke(width = 2.2.dp.toPx())
+                            )
+                        }
                         if (glowAlpha > 0.005f) {
-                            val glowRadius = size.minDimension * 0.5f + 22.dp.toPx()
+                            val auraColor = if (isTransitioning) p.warn else p.ok
+                            val glowRadius = baseR + 18.dp.toPx()
                             drawCircle(
                                 brush = Brush.radialGradient(
-                                    0.0f to Color(0xFF3B82F6).copy(alpha = 0.45f * glowAlpha),
-                                    0.55f to Color(0xFF2563EB).copy(alpha = 0.15f * glowAlpha),
+                                    0.0f to auraColor.copy(alpha = 0.24f * glowAlpha),
+                                    0.6f to auraColor.copy(alpha = 0.08f * glowAlpha),
                                     1.0f to Color.Transparent,
                                     center = center,
                                     radius = glowRadius
@@ -991,13 +964,25 @@ private fun HomeScreen(
                             )
                         }
                     }
-                    .then(powerSurfaceMod)
-                    .border(1.2.dp, btnRimBrush, CircleShape)
+                    .clip(CircleShape)
+                    .background(innerBg)
+                    .border(
+                        width = if (isTransitioning || isConnectedVisual) 2.2.dp else 1.5.dp,
+                        color = ringColor,
+                        shape = CircleShape
+                    )
                     .clickable(
                         interactionSource = powerInteraction,
                         indication = null,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (!reducedMotion) {
+                                powerTransitioning = true
+                                scope.launch {
+                                    delay(RiftMotion.POWER_TRANSITION_MS)
+                                    powerTransitioning = false
+                                }
+                            }
                             onToggleConnect()
                         }
                     ),
@@ -1007,20 +992,24 @@ private fun HomeScreen(
                     Icons.Outlined.PowerSettingsNew,
                     contentDescription = "Питание",
                     modifier = Modifier.size(31.dp),
-                    tint = if (runtime.connected) Color(0xFFE0F2FE) else Color.White
+                    tint = iconTint
                 )
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     when {
+                        isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
                         runtime.connected -> "Подключено"
-                        runtime.connecting -> "Подключение…"
                         else -> "Отключено"
                     },
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (runtime.connected) Color(0xFF60A5FA) else p.ink
+                    color = when {
+                        isTransitioning -> p.warn
+                        runtime.connected -> p.ok
+                        else -> p.ink
+                    }
                 )
                 val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
                 val activePingStr = if (runtime.connected && active != null) pings[active.id]?.takeIf { it.isNotBlank() && it != "…" } else null
@@ -1028,8 +1017,8 @@ private fun HomeScreen(
                     buildString {
                         append(sess)
                         if (activePingStr != null) append(" · ").append(activePingStr)
-                        append(" · ↓ ").append(formatSpeedMbps(runtime.downMbps))
-                        append(" · ↑ ").append(formatSpeedMbps(runtime.upMbps))
+                        append(" · ↓ ").append(formatSpeed(runtime.downMbps, state.speedUnit))
+                        append(" · ↑ ").append(formatSpeed(runtime.upMbps, state.speedUnit))
                     },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -1324,8 +1313,8 @@ private fun ServersScreen(
                 val isCollapsed = sub.id in collapsedSubs
                 item(key = "sub-${sub.id}") {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = p.panel,
+                        shape = RoundedCornerShape(RiftRadius.Card),
+                        color = p.card,
                         border = BorderStroke(1.dp, p.line),
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                     ) {
@@ -1498,12 +1487,26 @@ private fun ServerRow(
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val pingMs = ping.substringBefore(" ").toIntOrNull()
+    val pingColor = when {
+        ping == "ошибка" -> p.err
+        pingMs != null && pingMs < 100 -> p.ok
+        pingMs != null && pingMs < 250 -> p.warn
+        pingMs != null -> p.err
+        else -> p.muted
+    }
+    val pingBg = when {
+        ping == "ошибка" || (pingMs != null && pingMs >= 250) -> p.err.copy(alpha = if (p.isDark) 0.16f else 0.12f)
+        pingMs != null && pingMs < 100 -> p.ok.copy(alpha = if (p.isDark) 0.16f else 0.12f)
+        pingMs != null -> p.warn.copy(alpha = if (p.isDark) 0.16f else 0.14f)
+        else -> p.panel
+    }
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(RiftRadius.Card),
         modifier = Modifier.fillMaxWidth().padding(start = if (fromSub) 8.dp else 0.dp),
-        color = if (selected) p.cream else p.page,
-        border = BorderStroke(1.dp, if (selected) p.accent else p.line)
+        color = if (selected) p.navActiveBg else p.card,
+        border = BorderStroke(if (selected) 1.4.dp else 1.dp, if (selected) p.navActiveBorder else p.line)
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1511,7 +1514,7 @@ private fun ServerRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(Modifier.weight(1f)) {
-                Text(profile.name, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(profile.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(shape = RoundedCornerShape(6.dp), color = p.accent.copy(alpha = 0.12f)) {
@@ -1526,12 +1529,12 @@ private fun ServerRow(
                     Text("${profile.server}:${profile.serverPort}", fontSize = 11.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Surface(onClick = onPing, shape = RoundedCornerShape(20.dp), color = p.panel) {
+            Surface(onClick = onPing, shape = RoundedCornerShape(RiftRadius.Pill), color = pingBg) {
                 Text(
                     ping,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (ping == "ошибка") RpErr else p.ink.copy(alpha = 0.86f),
+                    color = pingColor,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                 )
             }
@@ -1539,7 +1542,7 @@ private fun ServerRow(
                 Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(15.dp), tint = p.muted)
             }
             IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = RpErr)
+                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = p.err)
             }
         }
     }
@@ -1597,8 +1600,8 @@ private fun RoutingScreen(
             items(parsed.groups, key = { it.name }) { g ->
                 val isOpen = g.name in expanded
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = p.page,
+                    shape = RoundedCornerShape(RiftRadius.Card),
+                    color = p.card,
                     border = BorderStroke(1.dp, p.line)
                 ) {
                     Column(Modifier.padding(14.dp)) {
@@ -1648,7 +1651,7 @@ private fun RoutingScreen(
 
             item {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(RiftRadius.Card),
                     color = p.card,
                     border = BorderStroke(1.dp, p.line)
                 ) {
@@ -1657,7 +1660,7 @@ private fun RoutingScreen(
                             RuleGroupIcon("globe", 18.dp)
                             Text("Весь остальной трафик", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink)
                         }
-                        Surface(shape = RoundedCornerShape(30.dp), color = p.page, border = BorderStroke(1.dp, p.line)) {
+                        Surface(shape = RoundedCornerShape(RiftRadius.Pill), color = p.panel, border = BorderStroke(1.dp, p.line)) {
                             Text(
                                 if (parsed.finalPolicy == "PROXY") "VPN · PROXY" else parsed.finalPolicy,
                                 fontSize = 11.sp,
@@ -1863,9 +1866,9 @@ private fun AppsRoutingSection(
                 }
                 Surface(
                     onClick = toggle,
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (checked) p.cream else p.page,
-                    border = BorderStroke(1.dp, if (checked) p.accent else p.line)
+                    shape = RoundedCornerShape(RiftRadius.Card),
+                    color = if (checked) p.navActiveBg else p.card,
+                    border = BorderStroke(1.dp, if (checked) p.navActiveBorder else p.line)
                 ) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
@@ -2022,9 +2025,9 @@ private fun LogsScreen(
                     }
                     Surface(
                         onClick = toggleSelect,
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (checked) p.cream else p.page,
-                        border = BorderStroke(1.dp, if (checked) p.accent else p.line)
+                        shape = RoundedCornerShape(RiftRadius.Card),
+                        color = if (checked) p.navActiveBg else p.card,
+                        border = BorderStroke(1.dp, if (checked) p.navActiveBorder else p.line)
                     ) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
@@ -2129,9 +2132,19 @@ private fun LogsScreen(
                 }
             }
         } else {
-            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarPadding.current)) {
-                items(runtime.logs.reversed()) { line ->
-                    Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
+            Surface(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = 12.dp + LocalBottomBarPadding.current),
+                shape = RoundedCornerShape(RiftRadius.Card),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line)
+            ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    items(runtime.logs.reversed()) { line ->
+                        Text(line, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = p.ink, modifier = Modifier.padding(vertical = 2.dp))
+                    }
                 }
             }
         }
@@ -2202,133 +2215,174 @@ private fun SettingsScreen(
     var showRawConf by remember { mutableStateOf(false) }
     var updating by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(-1) }
+    var settingsTab by rememberSaveable { mutableStateOf("all") }
+
+    val showApp = settingsTab == "all" || settingsTab == "app"
+    val showNet = settingsTab == "all" || settingsTab == "net"
+    val showSys = settingsTab == "all" || settingsTab == "sys"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = LocalTopBarPadding.current + 12.dp, bottom = LocalBottomBarPadding.current + 16.dp)
     ) {
-        // Updates card
+        // Settings section tabs synced with desktop Rift ("Все", "Приложение", "Сеть и TUN", "Система")
         item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
+            Surface(
+                shape = RoundedCornerShape(RiftRadius.Control),
+                color = p.panel,
+                border = BorderStroke(1.dp, p.line)
+            ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clickable { Updater.openGithub(context) }
-                    ) {
-                        Text("Обновления", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                        Text(
-                            when {
-                                updating && downloadProgress in 0..100 -> "Скачивание обновления… $downloadProgress%"
-                                updating -> "Проверка / скачивание…"
-                                availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
-                                else -> "Версия v${Updater.CURRENT_VERSION} · GitHub"
-                            },
-                            fontSize = 12.sp,
-                            color = if (availableUpdate?.available == true) p.accent else p.muted
-                        )
-                    }
-                    PillBtn(
-                        p = p,
-                        text = if (availableUpdate?.available == true) "Обновить" else "Проверить",
-                        primary = availableUpdate?.available == true
-                    ) {
-                        if (updating) return@PillBtn
-                        scope.launch {
-                            updating = true
-                            downloadProgress = -1
-                            try {
-                                val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
-                                onUpdateInfo(info)
-                                if (info.available && info.downloadUrl.isNotEmpty()) {
-                                    onNotify("Открываю загрузку v${info.latestVersion}…")
-                                    Updater.openUpdate(context, info.downloadUrl)
-                                } else {
-                                    onNotify("Установлена последняя версия v${info.currentVersion}")
-                                }
-                            } catch (e: Exception) {
-                                onNotify("Ошибка: ${e.message}")
-                            } finally {
-                                updating = false
-                                downloadProgress = -1
-                            }
+                    listOf(
+                        "all" to "Все",
+                        "app" to "Приложение",
+                        "net" to "Сеть и TUN",
+                        "sys" to "Система"
+                    ).forEach { (key, label) ->
+                        val active = settingsTab == key
+                        Surface(
+                            onClick = { settingsTab = key },
+                            shape = RoundedCornerShape(RiftRadius.Small),
+                            color = if (active) p.card else Color.Transparent,
+                            border = if (active) BorderStroke(1.dp, p.lineStrong) else null
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) p.ink else p.muted,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Clean Full Import / Export card (no verbose description)
-        item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.cream, border = BorderStroke(1.dp, p.line)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Резервная копия", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillBtn(p, "Полный импорт", primary = true, modifier = Modifier.weight(1f), onClick = onImportFull)
-                        PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
-                    }
-                }
-            }
-        }
+        if (showApp) {
+            item {
+                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("Приложение и внешний вид", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
 
-        item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Внешний вид", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Тёмная тема", color = p.ink)
-                        Switch(
-                            checked = p.isDark,
-                            onCheckedChange = { dark -> repository.update { it.copy(theme = if (dark) "dark" else "light") } }
-                        )
-                    }
-                    Text("Иконка приложения", fontSize = 12.sp, color = p.muted)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("dark" to "Тёмная", "light" to "Светлая", "blue" to "Синяя", "metal" to "Металл").forEach { (key, label) ->
-                            val sel = state.appIcon == key
+                        // Speed unit toggle ("Байты" / "Биты") synced with HomeScreen
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Единицы скорости", fontSize = 13.5.sp, color = p.ink)
                             Surface(
-                                onClick = {
-                                    repository.update { it.copy(appIcon = key) }
-                                    onChangeLauncherIcon(key)
-                                    onNotify("Иконка изменена: $label")
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (sel) p.accent.copy(alpha = 0.14f) else p.panel,
-                                border = BorderStroke(1.5.dp, if (sel) p.accent else p.line)
+                                shape = RoundedCornerShape(RiftRadius.Control),
+                                color = p.panel,
+                                border = BorderStroke(1.dp, p.line)
                             ) {
-                                Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    RoutePanelLogo(style = key, size = 24.dp)
-                                    Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = p.ink)
+                                Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    listOf("bytes" to "Байты", "bits" to "Биты").forEach { (unitKey, unitLabel) ->
+                                        val active = state.speedUnit == unitKey
+                                        Surface(
+                                            onClick = {
+                                                repository.update { it.copy(speedUnit = unitKey) }
+                                            },
+                                            shape = RoundedCornerShape(RiftRadius.Small),
+                                            color = if (active) p.navActiveBg else Color.Transparent,
+                                            border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
+                                        ) {
+                                            Text(
+                                                text = unitLabel,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (active) p.navActiveInk else p.muted,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
 
-        item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Автообновление подписок", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to "Выкл", 1 to "1 ч", 3 to "3 ч", 6 to "6 ч", 12 to "12 ч", 24 to "24 ч").forEach { (h, label) ->
-                            val sel = state.subUpdateHours == h
-                            Surface(
-                                onClick = {
-                                    repository.update { it.copy(subUpdateHours = h) }
-                                    onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
-                                },
-                                shape = RoundedCornerShape(30.dp),
-                                color = if (sel) p.controlBg else p.panel,
-                                border = BorderStroke(1.dp, if (sel) p.controlBg else p.line)
+                        HorizontalDivider(color = p.line)
+
+                        // App icon 4 colored previews (equal-width row, no truncated labels)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Иконка приложения", fontSize = 13.sp, color = p.muted)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(label, fontSize = 12.sp, color = if (sel) p.controlFg else p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                                listOf("dark" to "Тёмная", "light" to "Светлая", "blue" to "Синяя", "metal" to "Металл").forEach { (key, label) ->
+                                    val sel = state.appIcon == key
+                                    Surface(
+                                        onClick = {
+                                            repository.update { it.copy(appIcon = key) }
+                                            onChangeLauncherIcon(key)
+                                            onNotify("Иконка изменена: $label")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(RiftRadius.Card),
+                                        color = if (sel) p.navActiveBg else p.panel,
+                                        border = BorderStroke(if (sel) 1.5.dp else 1.dp, if (sel) p.navActiveBorder else p.line)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            RoutePanelLogo(style = key, size = 34.dp)
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (sel) p.navActiveInk else p.ink,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = p.line)
+
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Тёмная тема", fontSize = 13.5.sp, color = p.ink)
+                            Switch(
+                                checked = p.isDark,
+                                onCheckedChange = { dark -> repository.update { it.copy(theme = if (dark) "dark" else "light") } }
+                            )
+                        }
+
+                        HorizontalDivider(color = p.line)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Автообновление подписок", fontSize = 13.5.sp, color = p.ink)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(0 to "Выкл", 1 to "1 ч", 3 to "3 ч", 6 to "6 ч", 12 to "12 ч", 24 to "24 ч").forEach { (h, label) ->
+                                    val sel = state.subUpdateHours == h
+                                    Surface(
+                                        onClick = {
+                                            repository.update { it.copy(subUpdateHours = h) }
+                                            onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
+                                        },
+                                        shape = RoundedCornerShape(RiftRadius.Pill),
+                                        color = if (sel) p.controlBg else p.panel,
+                                        border = BorderStroke(1.dp, if (sel) p.controlBg else p.line)
+                                    ) {
+                                        Text(label, fontSize = 12.sp, color = if (sel) p.controlFg else p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -2336,19 +2390,124 @@ private fun SettingsScreen(
             }
         }
 
-        item {
-            Surface(shape = RoundedCornerShape(18.dp), color = p.glassBg, border = BorderStroke(1.dp, p.glassBorder)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Конфигурация (${state.confName})", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillBtn(p, "Импорт .conf", primary = true, modifier = Modifier.weight(1f), onClick = onImportConf)
-                        PillBtn(p, "Экспорт .conf", primary = false, modifier = Modifier.weight(1f), onClick = onExportConf)
+        if (showNet) {
+            item {
+                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RiftConfigsIcon(tint = p.accent, size = 19.dp)
+                            Text("Конфигурация (${state.confName})", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Режим маршрутизации", fontSize = 13.sp, color = p.muted)
+                            Text(
+                                when (state.mode) {
+                                    "proxy" -> "Всё через VPN"
+                                    "direct" -> "Напрямую"
+                                    else -> "По правилам файла"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = p.ink
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Фильтр приложений (TUN)", fontSize = 13.sp, color = p.muted)
+                            Text(
+                                when (state.appFilterMode) {
+                                    "bypass" -> "Обход (${state.selectedApps.size})"
+                                    "only" -> "Только выбранные (${state.selectedApps.size})"
+                                    else -> "Все приложения"
+                                },
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = p.ink
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillBtn(p, "Импорт .conf", primary = true, modifier = Modifier.weight(1f), onClick = onImportConf)
+                            PillBtn(p, "Экспорт .conf", primary = false, modifier = Modifier.weight(1f), onClick = onExportConf)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillBtn(p, "Редактировать", primary = false, modifier = Modifier.weight(1f)) { showRawConf = true }
+                            PillBtn(p, "Очистить", primary = false, modifier = Modifier.weight(1f)) {
+                                repository.update { it.copy(confText = ConfManager.DEFAULT_CONF) }
+                                onNotify("Правила очищены")
+                            }
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillBtn(p, "Редактировать", primary = false, modifier = Modifier.weight(1f)) { showRawConf = true }
-                        PillBtn(p, "Очистить", primary = false, modifier = Modifier.weight(1f)) {
-                            repository.update { it.copy(confText = ConfManager.DEFAULT_CONF) }
-                            onNotify("Правила очищены")
+                }
+            }
+        }
+
+        if (showSys) {
+            // System, updates & backup card
+            item {
+                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Система и резервная копия", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .clickable { Updater.openGithub(context) }
+                            ) {
+                                Text("Обновления", fontWeight = FontWeight.Medium, fontSize = 13.5.sp, color = p.ink)
+                                Text(
+                                    when {
+                                        updating && downloadProgress in 0..100 -> "Скачивание обновления… $downloadProgress%"
+                                        updating -> "Проверка / скачивание…"
+                                        availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
+                                        else -> "Текущая версия v${Updater.CURRENT_VERSION} · GitHub"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = if (availableUpdate?.available == true) p.accent else p.muted
+                                )
+                            }
+                            PillBtn(
+                                p = p,
+                                text = if (availableUpdate?.available == true) "Обновить" else "Проверить",
+                                primary = availableUpdate?.available == true
+                            ) {
+                                if (updating) return@PillBtn
+                                scope.launch {
+                                    updating = true
+                                    downloadProgress = -1
+                                    try {
+                                        val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
+                                        onUpdateInfo(info)
+                                        if (info.available && info.downloadUrl.isNotEmpty()) {
+                                            onNotify("Открываю загрузку v${info.latestVersion}…")
+                                            Updater.openUpdate(context, info.downloadUrl)
+                                        } else {
+                                            onNotify("Установлена последняя версия v${info.currentVersion}")
+                                        }
+                                    } catch (e: Exception) {
+                                        onNotify("Ошибка: ${e.message}")
+                                    } finally {
+                                        updating = false
+                                        downloadProgress = -1
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = p.line)
+                        Text("Резервная копия", fontWeight = FontWeight.Medium, fontSize = 13.5.sp, color = p.ink)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PillBtn(p, "Полный импорт", primary = true, modifier = Modifier.weight(1f), onClick = onImportFull)
+                            PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
                         }
                     }
                 }
@@ -2464,10 +2623,28 @@ private fun rpFieldColors(p: RpPalette) = OutlinedTextFieldDefaults.colors(
     unfocusedContainerColor = p.panel
 )
 
-private fun formatSpeedMbps(mbps: Double): String {
-    if (mbps <= 0.001) return "0 Кбит/с"
-    return if (mbps < 1.0) "${(mbps * 1000).toInt()} Кбит/с"
-    else String.format("%.1f Мбит/с", mbps)
+@Composable
+private fun RiftNavIcon(idx: Int, tint: Color, size: Dp = 21.dp) {
+    when (idx) {
+        0 -> Icon(Icons.Outlined.Public, "Главная", Modifier.size(size), tint = tint)
+        1 -> RiftServersIcon(tint = tint, size = size)
+        2 -> Icon(Icons.AutoMirrored.Outlined.AltRoute, "Правила", Modifier.size(size), tint = tint)
+        3 -> Icon(Icons.AutoMirrored.Outlined.ShowChart, "Логи", Modifier.size(size), tint = tint)
+        else -> Icon(Icons.Outlined.Settings, "Настройки", Modifier.size(size), tint = tint)
+    }
+}
+
+private fun formatSpeed(mbps: Double, unit: String): String {
+    return if (unit == "bits") {
+        if (mbps <= 0.001) "0 Кбит/с"
+        else if (mbps < 1.0) "${(mbps * 1000).toInt()} Кбит/с"
+        else String.format("%.1f Мбит/с", mbps)
+    } else {
+        val mbytes = mbps / 8.0
+        if (mbytes <= 0.0005) "0 КБ/с"
+        else if (mbytes < 1.0) "${(mbytes * 1024).toInt()} КБ/с"
+        else String.format("%.1f МБ/с", mbytes)
+    }
 }
 
 private fun formatDuration(ms: Long): String {

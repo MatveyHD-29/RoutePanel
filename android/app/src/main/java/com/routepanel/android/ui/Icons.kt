@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -18,83 +19,146 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+// Clean Rift R-to-arrow monogram synced 1:1 with windows/ui/icon*.svg (64x64 viewBox)
+private const val RIFT_GLYPH_SVG_PATH =
+    "M19.2 13.5H31.8C39.6 13.5 44.8 18.2 44.8 24.7C44.8 29.4 41.8 32.9 36.2 34.1" +
+    "Q34.8 34.4 35.8 35.4L41.8 41.4V40.2A1.4 1.4 0 0 1 43.2 38.8H45.4A1.4 1.4 0 0 1 46.8 40.2" +
+    "V49A1.5 1.5 0 0 1 45.3 50.5H36.4A1.4 1.4 0 0 1 35 49.1V47A1.4 1.4 0 0 1 36.4 45.6H38.6" +
+    "L27.9 34.9C26.7 33.7 26.8 31.7 28.1 30.6C29 29.8 30.2 29.8 32 29.8" +
+    "C36.4 29.8 39.5 27.7 39.5 24.5C39.5 21.1 36.6 18.8 31.6 18.8H23V49.1" +
+    "A1.4 1.4 0 0 1 21.6 50.5H18.9A1.4 1.4 0 0 1 17.5 49.1V15.2A1.7 1.7 0 0 1 19.2 13.5Z"
+
 @Composable
 fun RoutePanelLogo(style: String = "dark", size: Dp = 32.dp, modifier: Modifier = Modifier) {
+    val glyphPath = remember { PathParser().parsePathString(RIFT_GLYPH_SVG_PATH).toPath() }
     Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val s = w / 100f
+        val s = this.size.width / 64f
         val bgBrush = when (style) {
-            "light" -> Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE8EEF6)), Offset(12 * s, 8 * s), Offset(88 * s, 94 * s))
-            "blue" -> Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF247BD4), Color(0xFF194EA6)), Offset(12 * s, 8 * s), Offset(88 * s, 94 * s))
-            "metal" -> Brush.linearGradient(listOf(Color(0xFF3A4250), Color(0xFF222731), Color(0xFF151820), Color(0xFF262C38)), Offset(8 * s, 6 * s), Offset(92 * s, 94 * s))
-            else -> Brush.linearGradient(listOf(Color(0xFF1B3254), Color(0xFF0D182B)), Offset(12 * s, 8 * s), Offset(88 * s, 94 * s))
+            "light" -> Brush.linearGradient(
+                0.0f to Color(0xFFFFFFFF),
+                0.55f to Color(0xFFF1F5F9),
+                1.0f to Color(0xFFDDE6F2),
+                start = Offset(8f * s, 4f * s),
+                end = Offset(56f * s, 60f * s)
+            )
+            "blue" -> Brush.linearGradient(
+                0.0f to Color(0xFF3B82F6),
+                0.55f to Color(0xFF2563EB),
+                1.0f to Color(0xFF1D4ED8),
+                start = Offset(8f * s, 4f * s),
+                end = Offset(56f * s, 60f * s)
+            )
+            "metal" -> Brush.linearGradient(
+                0.0f to Color(0xFF94A3B8),
+                0.45f to Color(0xFF475569),
+                1.0f to Color(0xFF1E293B),
+                start = Offset(6f * s, 4f * s),
+                end = Offset(58f * s, 60f * s)
+            )
+            else -> Brush.linearGradient(
+                0.0f to Color(0xFF0F1D38),
+                0.52f to Color(0xFF0A1326),
+                1.0f to Color(0xFF060A14),
+                start = Offset(8f * s, 4f * s),
+                end = Offset(56f * s, 60f * s)
+            )
         }
+        val glyphColor = when (style) {
+            "light" -> Color(0xFF0F172A)
+            "metal" -> Color(0xFFF8FAFC)
+            else -> Color(0xFFFFFFFF)
+        }
+        val borderColor = when (style) {
+            "light" -> Color(0xFFCBD5E1)
+            "blue" -> Color(0xFF93C5FD).copy(alpha = 0.38f)
+            "metal" -> Color(0xFFCBD5E1).copy(alpha = 0.65f)
+            else -> Color(0xFF38BDF8).copy(alpha = 0.22f)
+        }
+        val borderWidth = if (style == "light" || style == "metal") 1.4f else 1.2f
+        val pad = borderWidth * 0.5f
+
         drawRoundRect(
             brush = bgBrush,
-            topLeft = Offset(4 * s, 4 * s),
-            size = Size(92 * s, 92 * s),
-            cornerRadius = CornerRadius(24 * s, 24 * s)
+            topLeft = Offset.Zero,
+            size = Size(64f * s, 64f * s),
+            cornerRadius = CornerRadius(15f * s, 15f * s)
         )
-        if (style == "light") {
-            drawRoundRect(
-                color = Color(0xFFD4DFEC),
-                topLeft = Offset(4 * s, 4 * s),
-                size = Size(92 * s, 92 * s),
-                cornerRadius = CornerRadius(24 * s, 24 * s),
-                style = Stroke(width = 2.5f * s)
-            )
-        } else if (style == "metal") {
-            drawRoundRect(
-                brush = Brush.linearGradient(listOf(Color(0xB09CA3AF), Color(0x60374151), Color(0x8CCBD5E1))),
-                topLeft = Offset(4 * s, 4 * s),
-                size = Size(92 * s, 92 * s),
-                cornerRadius = CornerRadius(24 * s, 24 * s),
-                style = Stroke(width = 2.2f * s)
-            )
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            drawPath(glyphPath, color = glyphColor)
         }
-
-        val rBrush = when (style) {
-            "light" -> Brush.linearGradient(listOf(Color(0xFF132238), Color(0xFF132238)))
-            "metal" -> Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE2E8F0), Color(0xFF94A3B8), Color(0xFFF1F5F9)), Offset(28 * s, 22 * s), Offset(72 * s, 76 * s))
-            else -> Brush.linearGradient(listOf(Color(0xFFF1F5F9), Color(0xFFF1F5F9)))
-        }
-        val rPath = Path().apply {
-            moveTo(33 * s, 72 * s)
-            lineTo(33 * s, 28 * s)
-            lineTo(52 * s, 28 * s)
-            cubicTo(60.5f * s, 28 * s, 66.5f * s, 33.4f * s, 66.5f * s, 41.2f * s)
-            cubicTo(66.5f * s, 48.8f * s, 60.8f * s, 54.4f * s, 52.5f * s, 54.4f * s)
-            lineTo(49.5f * s, 54.4f * s)
-        }
-        drawPath(rPath, brush = rBrush, style = Stroke(width = 9.2f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-        val arrBrush = when (style) {
-            "light" -> Brush.linearGradient(listOf(Color(0xFF3B82F6), Color(0xFF1D63B8)), Offset(48 * s, 54 * s), Offset(72 * s, 76 * s))
-            "blue" -> Brush.linearGradient(listOf(Color(0xFFBAE6FD), Color(0xFF60A5FA)), Offset(48 * s, 54 * s), Offset(72 * s, 76 * s))
-            "metal" -> Brush.linearGradient(listOf(Color(0xFFA5F3FC), Color(0xFF60A5FA), Color(0xFF818CF8)), Offset(48 * s, 53 * s), Offset(73 * s, 76 * s))
-            else -> Brush.linearGradient(listOf(Color(0xFF7AA2C4), Color(0xFF537FA8)), Offset(48 * s, 54 * s), Offset(72 * s, 76 * s))
-        }
-        drawLine(
-            brush = arrBrush,
-            start = Offset(49.5f * s, 54.5f * s),
-            end = Offset(65 * s, 69.5f * s),
-            strokeWidth = 9.2f * s,
-            cap = StrokeCap.Round
+        drawRoundRect(
+            color = borderColor,
+            topLeft = Offset(pad * s, pad * s),
+            size = Size((64f - pad * 2f) * s, (64f - pad * 2f) * s),
+            cornerRadius = CornerRadius((15f - pad) * s, (15f - pad) * s),
+            style = Stroke(width = borderWidth * s)
         )
-        val head = Path().apply {
-            moveTo(71.5f * s, 57.8f * s)
-            lineTo(71.5f * s, 72.8f * s)
-            quadraticTo(71.5f * s, 74.8f * s, 69.5f * s, 74.8f * s)
-            lineTo(54.5f * s, 74.8f * s)
-            quadraticTo(52.2f * s, 74.8f * s, 53.1f * s, 71.3f * s)
-            lineTo(68.1f * s, 56.3f * s)
-            quadraticTo(71.5f * s, 54.5f * s, 71.5f * s, 57.8f * s)
+    }
+}
+
+/**
+ * Distinct Rift nav icon for Servers: dual horizontal server rack units with status LEDs (not a DB cylinder).
+ */
+@Composable
+fun RiftServersIcon(tint: Color, size: Dp = 21.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        val stroke = Stroke(width = 1.75f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(3f * s, 4f * s),
+            size = Size(18f * s, 6.5f * s),
+            cornerRadius = CornerRadius(2.2f * s, 2.2f * s),
+            style = stroke
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(3f * s, 13.5f * s),
+            size = Size(18f * s, 6.5f * s),
+            cornerRadius = CornerRadius(2.2f * s, 2.2f * s),
+            style = stroke
+        )
+        drawCircle(tint, radius = 1.15f * s, center = Offset(6.8f * s, 7.25f * s))
+        drawCircle(tint, radius = 1.15f * s, center = Offset(6.8f * s, 16.75f * s))
+        drawLine(tint, Offset(11.5f * s, 7.25f * s), Offset(17.2f * s, 7.25f * s), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
+        drawLine(tint, Offset(11.5f * s, 16.75f * s), Offset(17.2f * s, 16.75f * s), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
+    }
+}
+
+/**
+ * Distinct Rift nav icon for Configs: folded document with parameter lines (distinct from Settings gear).
+ */
+@Composable
+fun RiftConfigsIcon(tint: Color, size: Dp = 21.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        val stroke = Stroke(width = 1.75f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val doc = Path().apply {
+            moveTo(6f * s, 3f * s)
+            lineTo(14.5f * s, 3f * s)
+            lineTo(19f * s, 7.5f * s)
+            lineTo(19f * s, 20f * s)
+            cubicTo(19f * s, 20.6f * s, 18.6f * s, 21f * s, 18f * s, 21f * s)
+            lineTo(6f * s, 21f * s)
+            cubicTo(5.4f * s, 21f * s, 5f * s, 20.6f * s, 5f * s, 20f * s)
+            lineTo(5f * s, 4f * s)
+            cubicTo(5f * s, 3.4f * s, 5.4f * s, 3f * s, 6f * s, 3f * s)
             close()
         }
-        drawPath(head, brush = arrBrush)
+        drawPath(doc, color = tint, style = stroke)
+        val fold = Path().apply {
+            moveTo(14f * s, 3f * s)
+            lineTo(14f * s, 8f * s)
+            lineTo(19f * s, 8f * s)
+        }
+        drawPath(fold, color = tint, style = stroke)
+        drawLine(tint, Offset(8.2f * s, 12.2f * s), Offset(15.8f * s, 12.2f * s), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
+        drawLine(tint, Offset(8.2f * s, 16.2f * s), Offset(13.6f * s, 16.2f * s), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
     }
 }
 

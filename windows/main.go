@@ -197,7 +197,7 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	fmt.Println("RoutePanel:", address)
+	fmt.Println("Rift:", address)
 	fmt.Println("sing-box:", app.binary)
 	stopAuto := make(chan struct{})
 	go app.autoRefreshLoop(stopAuto)
@@ -438,19 +438,31 @@ func (app *application) handler() http.Handler {
 		}
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("GET /api/state", app.getState)
-	mux.HandleFunc("GET /api/runtime", app.getRuntime)
-	mux.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
+	apiMethod := func(method string, next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != method {
+				respond(w, http.StatusMethodNotAllowed, object{"error": "Метод не поддерживается"})
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("/api/state", apiMethod(http.MethodGet, app.getState))
+	mux.HandleFunc("/api/runtime", apiMethod(http.MethodGet, app.getRuntime))
+	mux.HandleFunc("/api/backup", apiMethod(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		raw, err := app.exportBackupJSON()
 		if err != nil {
-			http.Error(w, "Ошибка экспорта", http.StatusInternalServerError)
+			respond(w, http.StatusInternalServerError, object{"error": "Ошибка экспорта"})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="routepanel-backup.json"`)
+		w.Header().Set("Content-Disposition", `attachment; filename="rift-backup.json"`)
 		_, _ = w.Write(raw)
+	}))
+	mux.HandleFunc("/api/action", apiMethod(http.MethodPost, app.action))
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		respond(w, http.StatusNotFound, object{"error": "Неизвестный метод API"})
 	})
-	mux.HandleFunc("POST /api/action", app.action)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := fs.ReadFile(uiFS, "index.html")
 		if err != nil {
@@ -462,7 +474,9 @@ func (app *application) handler() http.Handler {
 		appIcon := app.state.AppIcon
 		app.mu.Unlock()
 		html := string(raw)
-		if theme == "dark" {
+		if theme == "light" {
+			html = strings.Replace(html, `data-theme="dark"`, `data-theme="light"`, 1)
+		} else if theme == "dark" && !strings.Contains(html, `data-theme="`) {
 			html = strings.Replace(html, `<html lang="ru" translate="no">`, `<html lang="ru" translate="no" data-theme="dark">`, 1)
 		}
 		iconPath := "/icon.svg"
@@ -483,8 +497,13 @@ func (app *application) handler() http.Handler {
 	})
 	mux.Handle("/", static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		isAPI := strings.HasPrefix(r.URL.Path, "/api/")
 		if r.Host != strings.TrimPrefix(app.base, "http://") {
-			http.Error(w, "Недоступно", http.StatusForbidden)
+			if isAPI {
+				respond(w, http.StatusForbidden, object{"error": "Недоступно"})
+			} else {
+				http.Error(w, "Недоступно", http.StatusForbidden)
+			}
 			return
 		}
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -500,7 +519,11 @@ func (app *application) handler() http.Handler {
 			cookie, err := r.Cookie("routepanel_" + strings.TrimPrefix(r.Host, "127.0.0.1:"))
 			if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(app.token)) != 1 ||
 				r.Method != "GET" && r.Header.Get("Origin") != app.base {
-				http.Error(w, "Откройте ссылку из RoutePanel", http.StatusForbidden)
+				if isAPI {
+					respond(w, http.StatusForbidden, object{"error": "Откройте ссылку из Rift"})
+				} else {
+					http.Error(w, "Откройте ссылку из Rift", http.StatusForbidden)
+				}
 				return
 			}
 		}
@@ -622,6 +645,19 @@ func readLimited(reader io.Reader) ([]byte, error) {
 	return raw, err
 }
 
+var errForbiddenLocalAddr = errors.New("доступ к локальным и внутренним адресам запрещён")
+
+func isForbiddenFetchHost(host string) bool {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return !isPublicGlobalAddr(addr)
+	}
+	return false
+}
+
 var safeFetchTransport = &http.Transport{
 	Proxy:               http.ProxyFromEnvironment,
 	MaxIdleConns:        16,
@@ -644,7 +680,7 @@ var safeFetchTransport = &http.Transport{
 			}
 		}
 		if !allowed.IsValid() {
-			return nil, fmt.Errorf("доступ к локальным и внутренним адресам запрещён")
+			return nil, errForbiddenLocalAddr
 		}
 		dialer := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 		return dialer.DialContext(ctx, network, net.JoinHostPort(allowed.String(), port))
@@ -667,6 +703,9 @@ func fetchWithOptions(ctx context.Context, address, userAgent, proxyAddr string)
 	if err != nil {
 		return nil, nil, err
 	}
+	if isForbiddenFetchHost(parsed.Hostname()) {
+		return nil, nil, errForbiddenLocalAddr
+	}
 	if userAgent == "" {
 		userAgent = "Happ/2.5.0"
 	}
@@ -688,12 +727,21 @@ func fetchWithOptions(ctx context.Context, address, userAgent, proxyAddr string)
 				if len(via) >= 5 {
 					return fmt.Errorf("слишком много перенаправлений")
 				}
-				_, err := safeRemoteURL(next.URL.String())
-				return err
+				u, err := safeRemoteURL(next.URL.String())
+				if err != nil {
+					return err
+				}
+				if isForbiddenFetchHost(u.Hostname()) {
+					return errForbiddenLocalAddr
+				}
+				return nil
 			},
 		}
 		res, err := client.Do(req)
 		if err != nil {
+			if errors.Is(err, errForbiddenLocalAddr) {
+				return nil, nil, errForbiddenLocalAddr
+			}
 			return nil, nil, fmt.Errorf("ошибка подключения к источнику")
 		}
 		defer res.Body.Close()
@@ -705,7 +753,7 @@ func fetchWithOptions(ctx context.Context, address, userAgent, proxyAddr string)
 	}
 
 	raw, hdr, err := doReq(safeFetchTransport)
-	if err != nil && proxyAddr != "" {
+	if err != nil && !errors.Is(err, errForbiddenLocalAddr) && proxyAddr != "" {
 		if pu, parseErr := url.Parse(proxyAddr); parseErr == nil {
 			proxyTr := &http.Transport{
 				Proxy:                 http.ProxyURL(pu),

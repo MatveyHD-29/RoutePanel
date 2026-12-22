@@ -3,6 +3,7 @@ package com.routepanel.android.ui
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -10,14 +11,18 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +112,46 @@ class GlobeController {
     }
 }
 
+private enum class GlobePhase {
+    IDLE,
+    CONN_GLITCH,
+    CONN_BREAK,
+    CONN_FLY,
+    REVEAL,
+    DISC_FLY,
+    DISC_GLITCH,
+    DISC_BREAK
+}
+
+private val SCRAMBLE_GLYPHS = charArrayOf('·', ':', '/', '_', '-', '0', '1', 'a', 'c', 'e', 'o', 'x')
+
+private fun scrambleDisplayText(target: String, progress: Float, seed: Int): String {
+    if (progress >= 1f || target.isEmpty()) return target
+    val sb = StringBuilder(target.length)
+    for (i in target.indices) {
+        val ch = target[i]
+        if (!ch.isLetterOrDigit()) {
+            sb.append(ch)
+            continue
+        }
+        val threshold = ((i.toFloat() / target.length.coerceAtLeast(1)) * 0.72f + 0.14f).coerceIn(0.05f, 0.95f)
+        if (progress >= threshold) {
+            sb.append(ch)
+        } else {
+            val idx = ((seed + i * 7 + (progress * 19).toInt()) and 0x7FFFFFFF) % SCRAMBLE_GLYPHS.size
+            sb.append(SCRAMBLE_GLYPHS[idx])
+        }
+    }
+    return sb.toString()
+}
+
+private fun prng01(seed: Int): Float {
+    var x = seed xor (seed shl 13)
+    x = x xor (x ushr 17)
+    x = x xor (x shl 5)
+    return ((x and 0x7FFFFFFF).toFloat() / 0x7FFFFFFF.toFloat())
+}
+
 @Composable
 fun RealWorldGlobe(
     connected: Boolean,
@@ -115,6 +160,11 @@ fun RealWorldGlobe(
     countryName: String = "",
     targetLat: Double = 50.1,
     targetLon: Double = 14.4,
+    homeCountryCode: String = "",
+    homeCountryName: String = "",
+    homeLat: Double = 55.75,
+    homeLon: Double = 37.62,
+    activePingText: String = "",
     idleNodes: List<GlobeNode> = emptyList(),
     secondaryNodes: List<GlobeNode> = emptyList(),
     horizonFromBottom: Dp? = null,
@@ -129,18 +179,40 @@ fun RealWorldGlobe(
 ) {
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
+    val hasHome = homeCountryCode.isNotBlank()
+    val defaultLon = if (hasHome) homeLon else 20.0
+    val defaultLat = if (hasHome) homeLat else 26.0
     var countries by remember { mutableStateOf<List<GlobeCountry>>(WorldMapStore.cached ?: emptyList()) }
-    var idleLon by remember { mutableDoubleStateOf(20.0) }
-    var idleLat by remember { mutableDoubleStateOf(26.0) }
-    var camLon by remember { mutableDoubleStateOf(if (inPreview && connected) targetLon else 20.0) }
-    var camLat by remember { mutableDoubleStateOf(if (inPreview && connected) targetLat else 26.0) }
+    var idleLon by remember { mutableDoubleStateOf(defaultLon) }
+    var idleLat by remember { mutableDoubleStateOf(defaultLat) }
+    var camLon by remember { mutableDoubleStateOf(if (inPreview && connected) targetLon else defaultLon) }
+    var camLat by remember { mutableDoubleStateOf(if (inPreview && connected) targetLat else defaultLat) }
     var connectMix by remember { mutableDoubleStateOf(if (inPreview && connected) 1.0 else 0.0) }
-    var wasConnected by remember { mutableStateOf(false) }
+    var hasInitState by remember { mutableStateOf(false) }
+    var prevConnected by remember { mutableStateOf(connected) }
+    var prevTargetKey by remember { mutableStateOf("") }
     var dragging by remember { mutableStateOf(false) }
+    var userDraggedIdle by remember { mutableStateOf(false) }
+
+    var phase by remember { mutableStateOf(GlobePhase.IDLE) }
+    var phaseStartMs by remember { mutableLongStateOf(0L) }
+    var flyFromLon by remember { mutableDoubleStateOf(defaultLon) }
+    var flyFromLat by remember { mutableDoubleStateOf(defaultLat) }
+    var glitchIntensity by remember { mutableFloatStateOf(0f) }
+    var glitchStepSeed by remember { mutableIntStateOf(0) }
+    var revealScrambleProgress by remember { mutableFloatStateOf(1f) }
+    var revealRadarProgress by remember { mutableFloatStateOf(1f) }
+
     val isConnectedLatest by rememberUpdatedState(connected)
+    val targetLatLatest by rememberUpdatedState(targetLat)
+    val targetLonLatest by rememberUpdatedState(targetLon)
+    val homeLatLatest by rememberUpdatedState(homeLat)
+    val homeLonLatest by rememberUpdatedState(homeLon)
+    val hasHomeLatest by rememberUpdatedState(hasHome)
+
     val animatedGlowAlpha by animateFloatAsState(
-        targetValue = if (connected) 1f else 0f,
-        animationSpec = tween(450),
+        targetValue = if (connected && connectMix > 0.5) 1f else 0f,
+        animationSpec = tween(if (inPreview || RiftMotion.isReducedMotion(context)) 0 else 420),
         label = "globe_glow"
     )
     val glowAlpha = if (inPreview) (if (connected) 1f else 0f) else animatedGlowAlpha
@@ -163,13 +235,91 @@ fun RealWorldGlobe(
         if (countries.isEmpty()) countries = WorldMapStore.load(context)
     }
 
+    // Center onto home country once homeGeo arrives while disconnected (before user drags)
+    LaunchedEffect(hasHome, homeLat, homeLon) {
+        if (hasHome && !connected && !userDraggedIdle && phase == GlobePhase.IDLE) {
+            idleLon = homeLon
+            idleLat = homeLat
+            camLon = homeLon
+            camLat = homeLat
+        }
+    }
+
+    // Trigger symmetric state machine transitions on connect / switch / disconnect
+    val targetKey = "${countryCode.uppercase()}:${"%.2f".format(targetLat)}:${"%.2f".format(targetLon)}"
+    LaunchedEffect(connected, targetKey) {
+        if (inPreview) return@LaunchedEffect
+        val scale = RiftMotion.animatorDurationScale(context)
+        if (!hasInitState) {
+            hasInitState = true
+            prevConnected = connected
+            prevTargetKey = targetKey
+            if (connected) {
+                camLon = targetLon
+                camLat = targetLat
+                connectMix = 1.0
+            } else if (hasHome) {
+                idleLon = homeLon
+                idleLat = homeLat
+                camLon = homeLon
+                camLat = homeLat
+                connectMix = 0.0
+            }
+            return@LaunchedEffect
+        }
+        val now = SystemClock.uptimeMillis()
+        if (connected && (!prevConnected || targetKey != prevTargetKey)) {
+            prevConnected = true
+            prevTargetKey = targetKey
+            if (scale <= 0.01f) {
+                camLon = targetLon
+                camLat = targetLat
+                connectMix = 1.0
+                glitchIntensity = 0f
+                revealScrambleProgress = 1f
+                revealRadarProgress = 1f
+                phase = GlobePhase.IDLE
+            } else {
+                flyFromLon = camLon
+                flyFromLat = camLat
+                connectMix = 0.0
+                revealScrambleProgress = 0f
+                revealRadarProgress = 0f
+                phase = GlobePhase.CONN_GLITCH
+                phaseStartMs = now
+            }
+        } else if (!connected && prevConnected) {
+            prevConnected = false
+            prevTargetKey = targetKey
+            userDraggedIdle = false
+            val destHomeLon = if (hasHomeLatest) homeLonLatest else idleLon
+            val destHomeLat = if (hasHomeLatest) homeLatLatest else idleLat
+            idleLon = destHomeLon
+            idleLat = destHomeLat
+            if (scale <= 0.01f) {
+                camLon = destHomeLon
+                camLat = destHomeLat
+                connectMix = 0.0
+                glitchIntensity = 0f
+                phase = GlobePhase.IDLE
+            } else {
+                flyFromLon = camLon
+                flyFromLat = camLat
+                connectMix = 0.0
+                phase = GlobePhase.DISC_FLY
+                phaseStartMs = now
+            }
+        }
+    }
+
     DisposableEffect(controller) {
         if (controller != null) {
             controller.onDraggingChanged = { isDragging ->
-                if (!isConnectedLatest) dragging = isDragging
+                if (!isConnectedLatest && phase == GlobePhase.IDLE) dragging = isDragging
             }
             controller.onDragDelta = { dx, dy ->
-                if (!isConnectedLatest) {
+                if (!isConnectedLatest && phase == GlobePhase.IDLE) {
+                    userDraggedIdle = true
                     idleLon -= dx * 0.28
                     idleLat = (idleLat + dy * 0.22).coerceIn(-55.0, 65.0)
                     camLon = idleLon
@@ -185,35 +335,125 @@ fun RealWorldGlobe(
         }
     }
 
-    LaunchedEffect(connected, targetLat, targetLon, dragging, isResumed) {
-        if (!isResumed) return@LaunchedEffect
+    LaunchedEffect(connected, phase, dragging, isResumed) {
+        if (!isResumed || inPreview) return@LaunchedEffect
+        val scale = RiftMotion.animatorDurationScale(context)
+        val glitchDur = RiftMotion.scaledDuration(RiftMotion.GLITCH_MS, scale)
+        val breakDur = RiftMotion.scaledDuration(RiftMotion.BREAK_MS, scale)
+        val connFlyDur = RiftMotion.scaledDuration(RiftMotion.CONNECT_FLY_MS, scale)
+        val discFlyDur = RiftMotion.scaledDuration(RiftMotion.DISCONNECT_FLY_MS, scale)
+        val scrambleDur = RiftMotion.scaledDuration(RiftMotion.REVEAL_SCRAMBLE_MS, scale)
+        val radarDur = RiftMotion.scaledDuration(RiftMotion.REVEAL_RADAR_MS, scale)
+        val revealTotal = maxOf(scrambleDur, radarDur)
+
         while (true) {
-            delay(33) // ~30 FPS while animating; pauses on ON_PAUSE/ON_STOP and locks still when Connected
-            if (wasConnected && !connected) {
-                idleLon = camLon
-                idleLat = camLat
-            }
-            wasConnected = connected
-            if (!connected && !dragging) {
-                idleLon = (idleLon + 0.16) % 360.0
-            }
-            val destLon = if (connected) targetLon else idleLon
-            val destLat = if (connected) targetLat else idleLat
-            val destMix = if (connected) 1.0 else 0.0
-
-            camLon = lerpAngle(camLon, destLon, 0.14)
-            camLat += (destLat - camLat) * 0.14
-            connectMix += (destMix - connectMix) * 0.14
-
-            if (connected && !dragging) {
-                val dLon = abs(lerpAngle(camLon, destLon, 1.0) - camLon)
-                if (dLon < 0.05 && abs(destLat - camLat) < 0.05 && abs(destMix - connectMix) < 0.005) {
-                    camLon = destLon
-                    camLat = destLat
-                    connectMix = destMix
-                    break // Strictly stop auto-rotation once locked onto connected country
+            val now = SystemClock.uptimeMillis()
+            val elapsed = (now - phaseStartMs).coerceAtLeast(0L)
+            when (phase) {
+                GlobePhase.CONN_GLITCH -> {
+                    val p = if (glitchDur > 0) (elapsed.toFloat() / glitchDur).coerceIn(0f, 1f) else 1f
+                    glitchIntensity = RiftMotion.glitchEnvelope(p)
+                    glitchStepSeed = (elapsed / RiftMotion.GLITCH_STEP_MS).toInt() + 17
+                    if (elapsed >= glitchDur) {
+                        glitchIntensity = 0f
+                        phase = GlobePhase.CONN_BREAK
+                        phaseStartMs = now
+                    }
+                }
+                GlobePhase.CONN_BREAK -> {
+                    glitchIntensity = 0f
+                    if (elapsed >= breakDur) {
+                        flyFromLon = camLon
+                        flyFromLat = camLat
+                        phase = GlobePhase.CONN_FLY
+                        phaseStartMs = now
+                    }
+                }
+                GlobePhase.CONN_FLY -> {
+                    glitchIntensity = 0f
+                    val p = if (connFlyDur > 0) (elapsed.toFloat() / connFlyDur).coerceIn(0f, 1f) else 1f
+                    val e = RiftMotion.easeInOutCubic(p).toDouble()
+                    camLon = lerpAngle(flyFromLon, targetLonLatest, e)
+                    camLat = flyFromLat + (targetLatLatest - flyFromLat) * e
+                    connectMix = 0.0
+                    if (elapsed >= connFlyDur) {
+                        camLon = targetLonLatest
+                        camLat = targetLatLatest
+                        // Synchronous arrival: country fill, dot, ping pill scramble & radar impulse start together
+                        connectMix = 1.0
+                        revealScrambleProgress = 0f
+                        revealRadarProgress = 0f
+                        phase = GlobePhase.REVEAL
+                        phaseStartMs = now
+                    }
+                }
+                GlobePhase.REVEAL -> {
+                    connectMix = 1.0
+                    revealScrambleProgress = if (scrambleDur > 0) (elapsed.toFloat() / scrambleDur).coerceIn(0f, 1f) else 1f
+                    revealRadarProgress = if (radarDur > 0) (elapsed.toFloat() / radarDur).coerceIn(0f, 1f) else 1f
+                    if (elapsed >= revealTotal) {
+                        revealScrambleProgress = 1f
+                        revealRadarProgress = 1f
+                        phase = GlobePhase.IDLE
+                    }
+                }
+                GlobePhase.DISC_FLY -> {
+                    glitchIntensity = 0f
+                    val destLon = if (hasHomeLatest) homeLonLatest else idleLon
+                    val destLat = if (hasHomeLatest) homeLatLatest else idleLat
+                    val p = if (discFlyDur > 0) (elapsed.toFloat() / discFlyDur).coerceIn(0f, 1f) else 1f
+                    val e = RiftMotion.easeInOutCubic(p).toDouble()
+                    camLon = lerpAngle(flyFromLon, destLon, e)
+                    camLat = flyFromLat + (destLat - flyFromLat) * e
+                    connectMix = 0.0
+                    if (elapsed >= discFlyDur) {
+                        camLon = destLon
+                        camLat = destLat
+                        idleLon = destLon
+                        idleLat = destLat
+                        phase = GlobePhase.DISC_GLITCH
+                        phaseStartMs = now
+                    }
+                }
+                GlobePhase.DISC_GLITCH -> {
+                    connectMix = 0.0
+                    val p = if (glitchDur > 0) (elapsed.toFloat() / glitchDur).coerceIn(0f, 1f) else 1f
+                    glitchIntensity = RiftMotion.glitchEnvelope(p)
+                    glitchStepSeed = (elapsed / RiftMotion.GLITCH_STEP_MS).toInt() + 131
+                    if (elapsed >= glitchDur) {
+                        glitchIntensity = 0f
+                        phase = GlobePhase.DISC_BREAK
+                        phaseStartMs = now
+                    }
+                }
+                GlobePhase.DISC_BREAK -> {
+                    glitchIntensity = 0f
+                    connectMix = 0.0
+                    if (elapsed >= breakDur) {
+                        phase = GlobePhase.IDLE
+                    }
+                }
+                GlobePhase.IDLE -> {
+                    glitchIntensity = 0f
+                    if (connected) {
+                        camLon = targetLonLatest
+                        camLat = targetLatLatest
+                        connectMix = 1.0
+                        break // Strictly stop animation loop once locked onto connected country
+                    } else {
+                        connectMix = 0.0
+                        if (!dragging && !hasHomeLatest) {
+                            idleLon = (idleLon + 0.14) % 360.0
+                            camLon = lerpAngle(camLon, idleLon, 0.18)
+                            camLat += (idleLat - camLat) * 0.18
+                        } else {
+                            // Keep camera still on home country when disconnected (matches Rift desktop)
+                            break
+                        }
+                    }
                 }
             }
+            delay(16)
         }
     }
 
@@ -238,6 +478,14 @@ fun RealWorldGlobe(
             color = if (dark) android.graphics.Color.argb(65, 255, 255, 255) else android.graphics.Color.argb(40, 15, 23, 42)
         }
     }
+    val pillPaint = remember(dark) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
+        }
+    }
+    val bgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val selBgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
 
     val canvasModifier = if (interactive) {
         modifier.pointerInput(Unit) {
@@ -284,6 +532,8 @@ fun RealWorldGlobe(
         val sinRLat = sin(rotLatRad)
         val cosRLat = cos(rotLatRad)
         val activeCode = countryCode.uppercase()
+        val homeCode = homeCountryCode.uppercase()
+        val showHome = homeCode.isNotEmpty() && connectMix < 0.5 && phase != GlobePhase.CONN_FLY && phase != GlobePhase.REVEAL
 
         val glowScale = if (dark) 1.0f else 0.72f
 
@@ -321,13 +571,18 @@ fun RealWorldGlobe(
         }
 
         var highlightedCountry: GlobeCountry? = null
+        var homeCountryObj: GlobeCountry? = null
         val secondaryCodes = secondaryNodes.map { it.code.uppercase() }.filter { it.isNotEmpty() && it != activeCode }.toSet()
         val secondaryCountries = mutableListOf<GlobeCountry>()
+        val landPath = Path()
         clipPath(sphereClip) {
-            val landPath = Path()
             for (c in countries) {
                 if (c.code == activeCode && activeCode.isNotEmpty() && connectMix > 0.05) {
                     highlightedCountry = c
+                    continue
+                }
+                if (showHome && c.code == homeCode) {
+                    homeCountryObj = c
                     continue
                 }
                 if (c.code in secondaryCodes && connectMix > 0.05) {
@@ -342,6 +597,23 @@ fun RealWorldGlobe(
             val landStroke = if (dark) Color(0x5264748B) else Color(0xFFE7ECF2)
             drawPath(landPath, color = landFill)
             drawPath(landPath, color = landStroke, style = Stroke(width = 0.85f, join = StrokeJoin.Round))
+
+            // Home country highlight in disconnected state & after connect -> disconnect
+            homeCountryObj?.let { hc ->
+                val homePath = Path()
+                for (ring in hc.rings) {
+                    traceClippedRing(homePath, ring, radius, cx, cy, rotLonRad, sinRLat, cosRLat)
+                }
+                drawPath(
+                    homePath,
+                    color = if (dark) Color(0xFF64748B).copy(alpha = 0.44f) else Color(0xFF64748B).copy(alpha = 0.34f)
+                )
+                drawPath(
+                    homePath,
+                    color = if (dark) Color(0xFFCBD5E1).copy(alpha = 0.85f) else Color(0xFF334155).copy(alpha = 0.80f),
+                    style = Stroke(width = 1.5f, join = StrokeJoin.Round)
+                )
+            }
 
             // Highlight connected primary country (blue with soft outer glow) + secondary rule-group countries (cyan)
             highlightedCountry?.let { hc ->
@@ -433,6 +705,39 @@ fun RealWorldGlobe(
             )
         }
 
+        // Home country dot & compact label when disconnected (stays visible after connect -> disconnect)
+        if (showHome) {
+            val hLatR = homeLat * DEG
+            val hDLon = homeLon * DEG - rotLonRad
+            val hx3 = cos(hLatR) * sin(hDLon)
+            val hy3 = cosRLat * sin(hLatR) - sinRLat * cos(hLatR) * cos(hDLon)
+            val hz3 = sinRLat * sin(hLatR) + cosRLat * cos(hLatR) * cos(hDLon)
+            if (hz3 > 0.0) {
+                val hsx = cx + radius * hx3.toFloat()
+                val hsy = cy - radius * hy3.toFloat()
+                drawCircle(if (dark) Color(0xFF0F172A) else Color.White, radius = 6.5f, center = Offset(hsx, hsy))
+                drawCircle(if (dark) Color(0xFFE2E8F0) else Color(0xFF475569), radius = 3.8f, center = Offset(hsx, hsy))
+                val hLabel = homeCountryObj?.name?.ifBlank { homeCountryName } ?: homeCountryName
+                if (hLabel.isNotBlank()) {
+                    pillPaint.textSize = 12.sp.toPx()
+                    pillPaint.color = if (dark) android.graphics.Color.parseColor("#E2E8F0") else android.graphics.Color.parseColor("#1E293B")
+                    pillPaint.alpha = 235
+                    val padH = 9.dp.toPx()
+                    val halfH = 11.dp.toPx()
+                    val tw = pillPaint.measureText(hLabel)
+                    val rect = android.graphics.RectF(hsx + 11f, hsy - halfH, hsx + 11f + tw + padH * 2f, hsy + halfH)
+                    val nc = drawContext.canvas.nativeCanvas
+                    bgPaint.color = if (dark) android.graphics.Color.argb(218, 17, 22, 32) else android.graphics.Color.argb(235, 255, 255, 255)
+                    nc.drawRoundRect(rect, halfH, halfH, bgPaint)
+                    countryPillBorderPaint.alpha = if (dark) 62 else 38
+                    nc.drawRoundRect(rect, halfH, halfH, countryPillBorderPaint)
+                    val fm = pillPaint.fontMetrics
+                    val ty = rect.centerY() - (fm.ascent + fm.descent) * 0.5f
+                    nc.drawText(hLabel, rect.left + padH, ty, pillPaint)
+                }
+            }
+        }
+
         // Disconnected overview: show server location dots + best ping pills with smooth fade near hemisphere horizon (z: 0.15 -> 0.0)
         if (showIdleBadges && connectMix < 0.5 && idleNodes.isNotEmpty()) {
             val idleAlpha = (1.0 - connectMix * 2.0).toFloat().coerceIn(0f, 1f)
@@ -441,13 +746,7 @@ fun RealWorldGlobe(
             val pillTextPx = 12.5.sp.toPx()
             val pillPadH = 9.dp.toPx()
             val pillHalfH = 11.5.dp.toPx()
-            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                textSize = pillTextPx
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#0F172A")
-            }
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val selBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            pillPaint.textSize = pillTextPx
             val placed = mutableListOf<android.graphics.RectF>()
             val fm = pillPaint.fontMetrics
             for (node in idleNodes) {
@@ -568,6 +867,27 @@ fun RealWorldGlobe(
 
             if (z3 > 0.0) {
                 val accent = if (dark) Color(0xFF60A5FA) else Color(0xFF247BD4)
+                // Concentric radar wave impulse on arrival (REVEAL_RADAR_MS = 480ms)
+                if (revealRadarProgress in 0.001f..0.999f) {
+                    val rp = RiftMotion.easeOutCubic(revealRadarProgress)
+                    val radarR = 8f + rp * 44.dp.toPx()
+                    val radarAlpha = (1f - rp) * 0.62f * mix
+                    drawCircle(
+                        color = accent.copy(alpha = radarAlpha),
+                        radius = radarR,
+                        center = Offset(primarySx, primarySy),
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                    if (rp > 0.18f) {
+                        val rp2 = RiftMotion.easeOutCubic(((revealRadarProgress - 0.18f) / 0.82f).coerceIn(0f, 1f))
+                        drawCircle(
+                            color = Color(0xFF38BDF8).copy(alpha = (1f - rp2) * 0.36f * mix),
+                            radius = 6f + rp2 * 32.dp.toPx(),
+                            center = Offset(primarySx, primarySy),
+                            style = Stroke(width = 1.4.dp.toPx())
+                        )
+                    }
+                }
                 drawCircle(
                     brush = Brush.radialGradient(
                         listOf(accent.copy(alpha = 0.45f * mix), Color.Transparent),
@@ -583,7 +903,16 @@ fun RealWorldGlobe(
                 val label = highlightedCountry?.name?.ifBlank { countryName } ?: countryName
                 if (label.isNotBlank()) {
                     val flag = countryCodeToFlagEmoji(activeCode)
-                    val display = if (flag.isNotEmpty()) "$flag  $label" else label
+                    val baseDisplay = buildString {
+                        if (flag.isNotEmpty()) append(flag).append("  ")
+                        append(label)
+                        if (activePingText.isNotBlank()) append(" · ").append(activePingText)
+                    }
+                    val display = if (revealScrambleProgress < 1f) {
+                        scrambleDisplayText(baseDisplay, revealScrambleProgress, glitchStepSeed + 7)
+                    } else {
+                        baseDisplay
+                    }
                     labelPaint.alpha = (255 * mix).toInt()
                     countryPillBgPaint.alpha = ((if (dark) 215 else 235) * mix).toInt()
                     countryPillBorderPaint.alpha = ((if (dark) 68 else 42) * mix).toInt()
@@ -606,7 +935,103 @@ fun RealWorldGlobe(
                 }
             }
         }
+
+        // Surgical canvas glitch overlay (no dark veil over sphere, synced 1:1 with RiftMotion)
+        if (glitchIntensity > 0.01f) {
+            drawSurgicalGlitch(
+                cx = cx,
+                cy = cy,
+                radius = radius,
+                sphereClip = sphereClip,
+                landPath = landPath,
+                intensity = glitchIntensity,
+                seed = glitchStepSeed,
+                dark = dark
+            )
+        }
     }
+}
+
+private fun DrawScope.drawSurgicalGlitch(
+    cx: Float,
+    cy: Float,
+    radius: Float,
+    sphereClip: Path,
+    landPath: Path,
+    intensity: Float,
+    seed: Int,
+    dark: Boolean
+) {
+    val pxScale = density
+    // 1. 2-4 narrow horizontal clip slices with X-shift & chromatic cyan/white contour split
+    val sliceCount = RiftMotion.GLITCH_SLICE_MIN +
+        ((prng01(seed * 31 + 3) * (RiftMotion.GLITCH_SLICE_MAX - RiftMotion.GLITCH_SLICE_MIN + 1)).toInt())
+            .coerceIn(0, RiftMotion.GLITCH_SLICE_MAX - RiftMotion.GLITCH_SLICE_MIN)
+    val cyanStroke = Color(0xFF38BDF8).copy(alpha = RiftMotion.GLITCH_CONTOUR_ALPHA_CYAN * intensity)
+    val whiteStroke = (if (dark) Color.White else Color(0xFF0F172A))
+        .copy(alpha = RiftMotion.GLITCH_CONTOUR_ALPHA_WHITE * intensity)
+
+    clipPath(sphereClip) {
+        for (i in 0 until sliceCount) {
+            val r1 = prng01(seed * 97 + i * 19 + 5)
+            val r2 = prng01(seed * 53 + i * 29 + 11)
+            val r3 = prng01(seed * 71 + i * 41 + 17)
+            val yRatio = (r1 * 1.48f) - 0.74f
+            val sliceH = (RiftMotion.GLITCH_SLICE_HEIGHT_MIN +
+                r2 * (RiftMotion.GLITCH_SLICE_HEIGHT_MAX - RiftMotion.GLITCH_SLICE_HEIGHT_MIN)) * pxScale
+            val top = cy + radius * yRatio - sliceH * 0.5f
+            val dir = if (r3 < 0.5f) -1f else 1f
+            val shiftX = dir * (RiftMotion.GLITCH_SHIFT_X_MIN +
+                r3 * (RiftMotion.GLITCH_SHIFT_X_MAX - RiftMotion.GLITCH_SHIFT_X_MIN)) * pxScale * intensity
+
+            clipRect(left = cx - radius, top = top, right = cx + radius, bottom = top + sliceH) {
+                translate(left = shiftX, top = 0f) {
+                    drawPath(landPath, color = cyanStroke, style = Stroke(width = 1.25f * pxScale))
+                }
+                translate(left = -shiftX * 0.55f, top = 0f) {
+                    drawPath(landPath, color = whiteStroke, style = Stroke(width = 1.0f * pxScale))
+                }
+            }
+        }
+    }
+
+    // 2. 3-5 fine horizontal scanlines with 6-14px overhang past sphere rim
+    val lineCount = RiftMotion.GLITCH_LINE_MIN +
+        ((prng01(seed * 43 + 9) * (RiftMotion.GLITCH_LINE_MAX - RiftMotion.GLITCH_LINE_MIN + 1)).toInt())
+            .coerceIn(0, RiftMotion.GLITCH_LINE_MAX - RiftMotion.GLITCH_LINE_MIN)
+    for (i in 0 until lineCount) {
+        val ry = prng01(seed * 61 + i * 23 + 13)
+        val re = prng01(seed * 83 + i * 37 + 19)
+        val rc = prng01(seed * 89 + i * 17 + 23)
+        val dy = ((ry * 1.66f) - 0.83f) * radius
+        val chordHalf = sqrt((radius * radius - dy * dy).coerceAtLeast(0f))
+        if (chordHalf <= 4f) continue
+        val overhang = (RiftMotion.GLITCH_EDGE_EXTEND_MIN +
+            re * (RiftMotion.GLITCH_EDGE_EXTEND_MAX - RiftMotion.GLITCH_EDGE_EXTEND_MIN)) * pxScale
+        val isCyan = rc > 0.42f
+        val lineColor = if (isCyan) {
+            Color(0xFF38BDF8).copy(alpha = RiftMotion.GLITCH_LINE_ALPHA_CYAN * intensity)
+        } else {
+            (if (dark) Color.White else Color(0xFF334155))
+                .copy(alpha = RiftMotion.GLITCH_LINE_ALPHA_WHITE * intensity)
+        }
+        val y = cy + dy
+        drawLine(
+            color = lineColor,
+            start = Offset(cx - chordHalf - overhang, y),
+            end = Offset(cx + chordHalf + overhang, y),
+            strokeWidth = (if (isCyan) 1.35f else 1.0f) * pxScale,
+            cap = StrokeCap.Round
+        )
+    }
+
+    // 3. Subtle rim glint on glitch peak (zero dark veil)
+    drawCircle(
+        color = Color(0xFF38BDF8).copy(alpha = RiftMotion.GLITCH_RIM_ALPHA * intensity),
+        radius = radius,
+        center = Offset(cx, cy),
+        style = Stroke(width = 1.4f * pxScale)
+    )
 }
 
 private fun traceClippedRing(

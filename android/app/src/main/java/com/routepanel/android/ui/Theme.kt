@@ -55,29 +55,46 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
-// Exact RoutePanel Windows palette
-val RpDarkPage = Color(0xFF0F1115)
-val RpDarkCream = Color(0xFF15181E)
-val RpDarkPanel = Color(0xFF171B22)
-val RpDarkCard = Color(0xFF1D222C)
-val RpDarkLine = Color(0xFF232834)
-val RpDarkLineStrong = Color(0xFF2E3543)
-val RpDarkAccent = Color(0xFF3B82F6)
-val RpDarkInk = Color(0xFFF3F4F6)
-val RpDarkMuted = Color(0xFF9CA3AF)
+// Exact Rift Desktop palette synced with windows/ui/styles.css
+val RpDarkPage = Color(0xFF090B0F)       // --ground-page
+val RpDarkCream = Color(0xFF0D1016)      // --ground-stage
+val RpDarkPanel = Color(0xFF1A202C)      // --surface-panel
+val RpDarkCard = Color(0xFF131720)       // --surface-card
+val RpDarkElevated = Color(0xFF181D28)   // --surface-elevated
+val RpDarkLine = Color(0x1FFFFFFF)       // --line-card (rgba(255,255,255,0.12))
+val RpDarkLineStrong = Color(0x29FFFFFF) // --line-control (rgba(255,255,255,0.16))
+val RpDarkAccent = Color(0xFF3B82F6)     // --accent-dot
+val RpDarkInk = Color(0xFFF3F5F8)        // --ink-primary
+val RpDarkSecondary = Color(0xFFADB6C8)  // --ink-secondary
+val RpDarkMuted = Color(0xFF848FA3)      // --ink-muted
 
-val RpLightPage = Color(0xFFFFFFFF)
-val RpLightCream = Color(0xFFFFFDF0)
-val RpLightPanel = Color(0xFFF5F5F5)
-val RpLightCard = Color(0xFFF7F4F8)
-val RpLightLine = Color(0xFFEBEBEB)
-val RpLightLineStrong = Color(0xFFDDDDDD)
-val RpLightAccent = Color(0xFF247BD4)
-val RpLightInk = Color(0xFF080808)
-val RpLightMuted = Color(0xFF666666)
+val RpLightPage = Color(0xFFF3F4F7)      // --ground-page
+val RpLightCream = Color(0xFFF5F7FB)     // --ground-stage
+val RpLightPanel = Color(0xFFECEFF5)     // --surface-panel
+val RpLightCard = Color(0xFFFFFFFF)      // --surface-card
+val RpLightElevated = Color(0xFFFFFFFF)  // --surface-elevated
+val RpLightLine = Color(0x140F172A)      // --line-card (rgba(15,23,42,0.08))
+val RpLightLineStrong = Color(0x240F172A)// --line-control (rgba(15,23,42,0.14))
+val RpLightAccent = Color(0xFF2563EB)    // --accent-dot
+val RpLightInk = Color(0xFF0F172A)       // --ink-primary
+val RpLightSecondary = Color(0xFF566074) // --ink-secondary
+val RpLightMuted = Color(0xFF848E9F)     // --ink-muted
 
 val RpOk = Color(0xFF16A34A)
+val RpOkDark = Color(0xFF22C55E)
+val RpWarn = Color(0xFFD97706)
+val RpWarnDark = Color(0xFFF59E0B)
 val RpErr = Color(0xFFDC2626)
+val RpErrDark = Color(0xFFF87171)
+
+// Unified Rift radius scale (windows/ui/styles.css)
+object RiftRadius {
+    val Panel = 18.dp
+    val Card = 14.dp
+    val Control = 10.dp
+    val Small = 8.dp
+    val Pill = 999.dp
+}
 
 data class RpPalette(
     val isDark: Boolean,
@@ -85,13 +102,21 @@ data class RpPalette(
     val cream: Color,
     val panel: Color,
     val card: Color,
+    val elevated: Color,
     val line: Color,
     val lineStrong: Color,
     val ink: Color,
+    val secondary: Color,
     val muted: Color,
     val controlBg: Color,
     val controlFg: Color,
     val accent: Color,
+    val ok: Color,
+    val warn: Color,
+    val err: Color,
+    val navActiveBg: Color,
+    val navActiveBorder: Color,
+    val navActiveInk: Color,
     val glassBg: Color,
     val glassDockBg: Color,
     val glassBorder: Color,
@@ -101,21 +126,29 @@ data class RpPalette(
 fun rpPalette(dark: Boolean): RpPalette = if (dark) {
     RpPalette(
         isDark = true,
-        page = Color(0xFF0A0D14),
+        page = RpDarkPage,
         cream = RpDarkCream,
         panel = RpDarkPanel,
         card = RpDarkCard,
+        elevated = RpDarkElevated,
         line = RpDarkLine,
         lineStrong = RpDarkLineStrong,
         ink = RpDarkInk,
+        secondary = RpDarkSecondary,
         muted = RpDarkMuted,
-        controlBg = Color(0xFFFFFFFF),
-        controlFg = Color(0xFF0F1115),
+        controlBg = Color(0xFFF3F4F6),
+        controlFg = Color(0xFF0A0B0E),
         accent = RpDarkAccent,
-        glassBg = Color(0x8A121722),
-        glassDockBg = Color(0xA6101520),
-        glassBorder = Color(0x33FFFFFF),
-        glassSegmentActive = Color(0x945A687E)
+        ok = RpOkDark,
+        warn = RpWarnDark,
+        err = RpErrDark,
+        navActiveBg = Color(0x263B82F6),
+        navActiveBorder = Color(0x6B3B82F6),
+        navActiveInk = Color(0xFF60A5FA),
+        glassBg = Color(0xE60F131C),
+        glassDockBg = Color(0xE80D1016),
+        glassBorder = Color(0x2EFFFFFF),
+        glassSegmentActive = Color(0xFF1B212E)
     )
 } else {
     RpPalette(
@@ -124,17 +157,25 @@ fun rpPalette(dark: Boolean): RpPalette = if (dark) {
         cream = RpLightCream,
         panel = RpLightPanel,
         card = RpLightCard,
+        elevated = RpLightElevated,
         line = RpLightLine,
         lineStrong = RpLightLineStrong,
         ink = RpLightInk,
+        secondary = RpLightSecondary,
         muted = RpLightMuted,
-        controlBg = Color(0xFF000000),
+        controlBg = Color(0xFF111318),
         controlFg = Color(0xFFFFFFFF),
         accent = RpLightAccent,
-        glassBg = Color(0xD9FFFFFF),
-        glassDockBg = Color(0xEBFFFFFF),
-        glassBorder = Color(0x1F0F172A),
-        glassSegmentActive = Color(0xFFE2E8F0)
+        ok = RpOk,
+        warn = RpWarn,
+        err = RpErr,
+        navActiveBg = Color(0x1A2563EB),
+        navActiveBorder = Color(0x3D2563EB),
+        navActiveInk = Color(0xFF2563EB),
+        glassBg = Color(0xEBFFFFFF),
+        glassDockBg = Color(0xF5FFFFFF),
+        glassBorder = Color(0x140F172A),
+        glassSegmentActive = Color(0xFFFFFFFF)
     )
 }
 
@@ -454,7 +495,7 @@ fun RoutePanelTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val bgColor = if (darkTheme) Color(0xFF0A0D14) else RpLightPage
+            val bgColor = if (darkTheme) RpDarkPage else RpLightPage
             @Suppress("DEPRECATION")
             window.statusBarColor = bgColor.toArgb()
             @Suppress("DEPRECATION")

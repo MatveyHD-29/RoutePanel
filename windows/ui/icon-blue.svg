@@ -1,22 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <defs>
-    <linearGradient id="rp-bg-b" x1="12" y1="8" x2="88" y2="94" gradientUnits="userSpaceOnUse">
+    <linearGradient id="rift-blue-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#3b82f6"/>
-      <stop offset="55%" stop-color="#247bd4"/>
-      <stop offset="100%" stop-color="#194ea6"/>
+      <stop offset="55%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
     </linearGradient>
-    <linearGradient id="rp-arr-b" x1="48" y1="54" x2="72" y2="76" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#bae6fd"/>
-      <stop offset="100%" stop-color="#60a5fa"/>
-    </linearGradient>
+    <clipPath id="rift-blue-clip">
+      <rect width="64" height="64" rx="15"/>
+    </clipPath>
   </defs>
-  <rect x="4" y="4" width="92" height="92" rx="24" fill="url(#rp-bg-b)"/>
-  <!-- Minimalist white R -->
-  <path d="M33 72V28H52C60.5 28 66.5 33.4 66.5 41.2C66.5 48.8 60.8 54.4 52.5 54.4H49.5"
-        stroke="#ffffff" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Soft sky-blue routing arrow -->
-  <path d="M49.5 54.5L65 69.5"
-        stroke="url(#rp-arr-b)" stroke-width="9.2" stroke-linecap="round"/>
-  <path d="M71.5 57.8L71.5 72.8C71.5 73.9 70.6 74.8 69.5 74.8L54.5 74.8C52.7 74.8 51.8 72.6 53.1 71.3L68.1 56.3C69.4 55 71.5 55.9 71.5 57.8Z"
-        fill="url(#rp-arr-b)"/>
+  <g clip-path="url(#rift-blue-clip)">
+    <rect width="64" height="64" fill="url(#rift-blue-bg)"/>
+    <path fill="#ffffff" d="M19.2 13.5H31.8C39.6 13.5 44.8 18.2 44.8 24.7C44.8 29.4 41.8 32.9 36.2 34.1Q34.8 34.4 35.8 35.4L41.8 41.4V40.2A1.4 1.4 0 0 1 43.2 38.8H45.4A1.4 1.4 0 0 1 46.8 40.2V49A1.5 1.5 0 0 1 45.3 50.5H36.4A1.4 1.4 0 0 1 35 49.1V47A1.4 1.4 0 0 1 36.4 45.6H38.6L27.9 34.9C26.7 33.7 26.8 31.7 28.1 30.6C29 29.8 30.2 29.8 32 29.8C36.4 29.8 39.5 27.7 39.5 24.5C39.5 21.1 36.6 18.8 31.6 18.8H23V49.1A1.4 1.4 0 0 1 21.6 50.5H18.9A1.4 1.4 0 0 1 17.5 49.1V15.2A1.7 1.7 0 0 1 19.2 13.5Z"/>
+  </g>
+  <rect x="0.6" y="0.6" width="62.8" height="62.8" rx="14.4" fill="none" stroke="#93c5fd" stroke-opacity="0.38" stroke-width="1.2"/>
 </svg>

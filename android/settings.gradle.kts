@@ -13,5 +13,5 @@ dependencyResolutionManagement {
         flatDir { dirs("app/libs") }
     }
 }
-rootProject.name = "RoutePanel"
+rootProject.name = "Rift"
 include(":app")

@@ -1,9 +1,12 @@
 "use strict";
 (function () {
-  const prefersReduced =
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (prefersReduced) return;
+  function isReducedMotion() {
+    return Boolean(
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+  if (isReducedMotion()) return;
 
   // Light, low-jitter glyph palette (no heavy block characters)
   const GLYPHS = ["·", ":", "/", "_", "-", "0", "1", "a", "c", "e", "o", "x"];
@@ -38,15 +41,44 @@
     ".rp-glyph",
     ".rp-scramble-host",
     ".rp-conn-spinner",
-    ".rp-conn-glyph"
+    ".rp-conn-glyph",
+    "[data-rp-ping-anim='1']",
+    "#rp-nav-tooltip",
+    ".rp-nav-tooltip"
   ].join(",");
 
   // Strict tracking structures so own DOM writes NEVER re-trigger MutationObserver
   const internalNodes = new WeakSet();
   const scramblingEls = new WeakSet();
+  const managedSubSections = new WeakSet();
   const activeStatesByParent = new WeakMap();
   const lastTargetByNode = new WeakMap();
   const lastTargetByEl = new WeakMap();
+
+  function markSubSectionManaged(sec) {
+    if (sec && typeof sec === "object") {
+      managedSubSections.add(sec);
+    }
+  }
+
+  function isSubItemManaged(item) {
+    if (!item || !(item instanceof Element)) return false;
+    if (
+      item.dataset.riftManaged === "1" ||
+      item.hasAttribute("data-sub-refreshing") ||
+      item.classList.contains("is-glitching") ||
+      item.classList.contains("is-sub-refreshing") ||
+      item.classList.contains("rift-settle") ||
+      item.classList.contains("rift-new") ||
+      item.classList.contains("rift-updated") ||
+      item.classList.contains("rift-soft") ||
+      item.classList.contains("rift-expand")
+    ) {
+      return true;
+    }
+    const sec = item.closest(".server-section");
+    return Boolean(sec && managedSubSections.has(sec));
+  }
 
   const HAS_ALNUM = /[\p{L}\p{N}]/u;
 
@@ -96,7 +128,9 @@
     if (m.type === "childList") {
       if (m.target instanceof Element && (
         m.target.classList.contains("rp-scramble-host") ||
-        m.target.classList.contains("rp-glyph")
+        m.target.classList.contains("rp-glyph") ||
+        m.target.classList.contains("rp-conn-spinner") ||
+        m.target.classList.contains("rp-conn-glyph")
       )) {
         return true;
       }
@@ -160,6 +194,8 @@
       }
     }
     unlockElementWidth(state);
+    state.parent = null;
+    state.host = null;
   }
 
   function finishOrCancelState(state, restoreTarget) {
@@ -278,6 +314,7 @@
     ".rg-rule-row",
     ".rec-group",
     ".rec-row",
+    ".rec-sub",
     ".cfg-card",
     ".sub-header",
     ".item",
@@ -555,17 +592,31 @@
     return false;
   }
 
+  function hasActiveScrambleForTarget(parent, rawText) {
+    const set = activeStatesByParent.get(parent);
+    if (!set || set.size === 0) return false;
+    const trimmed = String(rawText || "").trim();
+    for (const st of set) {
+      if (!st.done && st.host && st.host.isConnected && st.target.trim() === trimmed) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function scrambleWatchedElement(el, durationOrOpts) {
-    if (!el || !el.isConnected) return;
+    if (!el || !el.isConnected || isReducedMotion()) return;
     if (el.id === "session-timer") return;
+    if (el.closest("[data-rp-ping-anim='1']")) return;
 
     const opts = typeof durationOrOpts === "number"
       ? { duration: durationOrOpts }
       : (durationOrOpts || {});
 
+    const cleanTxt = getCleanText(el);
     if (scramblingEls.has(el)) {
       const hostAttached = hasConnectedActiveHost(el);
-      if (!opts.force && hostAttached) return;
+      if (hostAttached && (!opts.force || hasActiveScrambleForTarget(el, cleanTxt))) return;
       cancelActiveStatesForParent(el, hostAttached);
       delete el.dataset.rpScrambleTarget;
       lastTargetByEl.delete(el);
@@ -642,6 +693,7 @@
 
   // Track UI snapshots so routine 2s polls & unchanged text never jitter
   let lastPageKey = "";
+  let lastToolbarSig = "";
   let knownOpenRuleGroups = new Set();
   let knownServerKeys = new Set();
   let serverListInitialized = false;
@@ -707,7 +759,9 @@
       const cText = getCleanText(coordsEl);
       if (cText && cText !== lastGlobeCoordsSig) {
         lastGlobeCoordsSig = cText;
-        scrambleWatchedElement(coordsEl);
+        if (coordsEl.dataset.rpScrambleTarget !== cText) {
+          scrambleWatchedElement(coordsEl);
+        }
       }
     }
     if (pillEl && !scramblingEls.has(pillEl)) {
@@ -771,9 +825,24 @@
     knownOpenRuleGroups = new Set(openGroups.keys());
   }
 
+  function getToolbarSignature(toolbar) {
+    const items = Array.from(toolbar.children).map(el => {
+      const txt = getCleanText(el);
+      const label = el.getAttribute("aria-label") || el.getAttribute("title") || "";
+      return `${el.tagName}:${txt}:${label}`;
+    });
+    return `${currentPageKey()}|${items.join("||")}`;
+  }
+
   function handleToolbarUpdate() {
     const toolbar = document.getElementById("toolbar");
-    if (!toolbar || !toolbar.children.length) return;
+    if (!toolbar || !toolbar.children.length) {
+      lastToolbarSig = "";
+      return;
+    }
+    const sig = getToolbarSignature(toolbar);
+    if (sig === lastToolbarSig) return;
+    lastToolbarSig = sig;
     scrambleSubtree(toolbar, { maxDelay: 75, maxNodes: 16 });
   }
 
@@ -796,6 +865,9 @@
     for (const item of items) {
       const key = getServerItemKey(item);
       nextKeys.add(key);
+      if (isSubItemManaged(item)) {
+        continue;
+      }
       if (!knownServerKeys.has(key)) {
         scrambleSubtree(item, { maxDelay: 85, maxNodes: 8 });
       }
@@ -850,6 +922,7 @@
   }
 
   function renderConnectingFrame() {
+    if (document.hidden || window.__rpWindowHidden) return;
     const powerBtn = document.getElementById("power-toggle");
     if (!powerBtn || !powerBtn.classList.contains("connecting")) {
       stopConnectingAnim(false);
@@ -1015,6 +1088,7 @@
           continue;
         }
         if (WATCHED_IDS.has(parent.id)) {
+          if (parent.closest("[data-rp-ping-anim='1']")) continue;
           if (scramblingEls.has(parent)) {
             cancelActiveStatesForParent(parent, false);
             delete parent.dataset.rpScrambleTarget;
@@ -1056,6 +1130,7 @@
         }
 
         if (WATCHED_IDS.has(target.id)) {
+          if (target.closest("[data-rp-ping-anim='1']")) continue;
           if (lastTargetByEl.get(target) === target.textContent && target.dataset.rpScrambleTarget === target.textContent.trim()) {
             continue;
           }
@@ -1135,16 +1210,27 @@
         if (m.addedNodes && m.addedNodes.length) {
           for (const node of m.addedNodes) {
             if (!(node instanceof HTMLElement)) continue;
-            if (node.classList.contains("rp-scramble-host") || node.classList.contains("rp-glyph")) continue;
+            if (
+              node.classList.contains("rp-scramble-host") ||
+              node.classList.contains("rp-glyph") ||
+              node.classList.contains("rp-conn-spinner") ||
+              node.classList.contains("rp-conn-glyph")
+            ) continue;
             if (node.classList.contains("rg-rules") || node.classList.contains("rec-subs")) {
               scrambleSubtree(node, { maxDelay: 85, maxNodes: 40 });
             } else if (node.classList.contains("from-sub")) {
-              scrambleSubtree(node, { maxDelay: 85, maxNodes: 8 });
+              if (!isSubItemManaged(node)) {
+                scrambleSubtree(node, { maxDelay: 85, maxNodes: 8 });
+              }
             } else if (WATCHED_IDS.has(node.id)) {
-              scrambleWatchedElement(node);
+              if (!node.closest("[data-rp-ping-anim='1']")) {
+                scrambleWatchedElement(node);
+              }
             } else {
               const pingEl = node.querySelector && node.querySelector("#home-ping-val");
-              if (pingEl) scrambleWatchedElement(pingEl);
+              if (pingEl && !pingEl.closest("[data-rp-ping-anim='1']")) {
+                scrambleWatchedElement(pingEl);
+              }
             }
           }
         }
@@ -1152,12 +1238,203 @@
     }
   });
 
+  // Reusable animated capsule tooltip (#rp-nav-tooltip) for the fixed 72px rail
+  let navTooltipEl = null;
+  let tooltipTarget = null;
+  let tooltipLabel = "";
+  let tooltipRaf = 0;
+  let tooltipWatchdog = 0;
+  let tooltipToken = 0;
+
+  function ensureNavTooltip() {
+    if (navTooltipEl && navTooltipEl.isConnected) return navTooltipEl;
+    let el = document.getElementById("rp-nav-tooltip");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "rp-nav-tooltip";
+      el.className = "rp-nav-tooltip";
+      el.setAttribute("role", "tooltip");
+      el.setAttribute("aria-hidden", "true");
+      document.body.appendChild(el);
+    }
+    navTooltipEl = el;
+    return el;
+  }
+
+  function cancelTooltipAnim(restoreFinal) {
+    tooltipToken++;
+    if (tooltipRaf) {
+      cancelAnimationFrame(tooltipRaf);
+      tooltipRaf = 0;
+    }
+    if (tooltipWatchdog) {
+      clearTimeout(tooltipWatchdog);
+      tooltipWatchdog = 0;
+    }
+    if (restoreFinal && navTooltipEl && tooltipLabel) {
+      navTooltipEl.textContent = tooltipLabel;
+    }
+  }
+
+  function positionNavTooltip(el, tip) {
+    const rect = el.getBoundingClientRect();
+    const sidebar = el.closest(".sidebar-left");
+    const railRight = sidebar ? sidebar.getBoundingClientRect().right : rect.right;
+    const left = Math.round(Math.min(railRight + 6, rect.right + 10));
+    const rawCenterY = rect.top + rect.height / 2;
+    const clampedY = Math.max(18, Math.min(window.innerHeight - 18, Math.round(rawCenterY)));
+    tip.style.left = left + "px";
+    tip.style.top = clampedY + "px";
+  }
+
+  function scrambleTooltipText(tip, rawText) {
+    cancelTooltipAnim(false);
+    tooltipLabel = rawText;
+    const token = tooltipToken;
+
+    // Lock min-width to exact unscaled final text width so the tooltip never jumps while glyphs resolve
+    tip.style.minWidth = "";
+    tip.textContent = rawText;
+    const measuredW = Math.ceil(tip.offsetWidth);
+    if (measuredW > 0) tip.style.minWidth = measuredW + "px";
+
+    const chars = [...rawText];
+    if (!chars.length || !HAS_ALNUM.test(rawText)) return;
+
+    const thresholds = buildClusterThresholds(chars);
+    const duration = Math.min(140, Math.max(100, Math.round(98 + chars.length * 2)));
+    const start = performance.now();
+    let lastStepAt = start;
+    const stepMs = 40;
+
+    const renderTipFrame = (progress) => {
+      const frag = buildScrambleFragment("", chars, "", thresholds, progress);
+      tip.replaceChildren(frag);
+    };
+
+    renderTipFrame(0);
+    tooltipWatchdog = setTimeout(() => {
+      if (tooltipToken !== token) return;
+      tooltipWatchdog = 0;
+      if (tooltipRaf) {
+        cancelAnimationFrame(tooltipRaf);
+        tooltipRaf = 0;
+      }
+      if (tip.isConnected) tip.textContent = rawText;
+    }, duration + 90);
+
+    const tick = (now) => {
+      if (tooltipToken !== token || !tip.isConnected) return;
+      const progress = Math.min(1, (now - start) / duration);
+      if (progress >= 1) {
+        tooltipRaf = 0;
+        if (tooltipWatchdog) {
+          clearTimeout(tooltipWatchdog);
+          tooltipWatchdog = 0;
+        }
+        tip.textContent = rawText;
+        return;
+      }
+      if (now - lastStepAt >= stepMs) {
+        lastStepAt = now;
+        renderTipFrame(progress);
+      }
+      tooltipRaf = requestAnimationFrame(tick);
+    };
+    tooltipRaf = requestAnimationFrame(tick);
+  }
+
+  function showNavTooltip(el) {
+    if (!el) return;
+    if (el.id === "power-toggle") return;
+    if (document.querySelector("dialog[open]")) return;
+    const text = (el.getAttribute("data-tooltip") || "").trim();
+    if (!text) return;
+    const tip = ensureNavTooltip();
+    const sameTargetAndText = tooltipTarget === el && tooltipLabel === text && tip.classList.contains("visible");
+    tooltipTarget = el;
+    positionNavTooltip(el, tip);
+    tip.setAttribute("aria-hidden", "false");
+    if (!sameTargetAndText) {
+      scrambleTooltipText(tip, text);
+    }
+    tip.classList.add("visible");
+  }
+
+  function hideNavTooltip() {
+    cancelTooltipAnim(true);
+    tooltipTarget = null;
+    if (navTooltipEl) {
+      navTooltipEl.classList.remove("visible");
+      navTooltipEl.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  const tooltipAttrObserver = new MutationObserver((mutations) => {
+    if (!tooltipTarget) return;
+    for (const m of mutations) {
+      if (m.target === tooltipTarget && m.attributeName === "data-tooltip") {
+        const nextText = (tooltipTarget.getAttribute("data-tooltip") || "").trim();
+        if (!nextText || tooltipTarget.id === "power-toggle") {
+          hideNavTooltip();
+        } else if (nextText !== tooltipLabel) {
+          const tip = ensureNavTooltip();
+          positionNavTooltip(tooltipTarget, tip);
+          scrambleTooltipText(tip, nextText);
+        }
+      }
+    }
+  });
+
+  function bindNavTooltips() {
+    const sidebar = document.querySelector(".sidebar-left");
+    if (!sidebar) return;
+    sidebar.addEventListener("pointerenter", (e) => {
+      const target = e.target instanceof Element ? e.target.closest("[data-tooltip]") : null;
+      if (target && sidebar.contains(target)) showNavTooltip(target);
+    }, true);
+    sidebar.addEventListener("pointerdown", hideNavTooltip, true);
+    sidebar.addEventListener("pointerleave", (e) => {
+      const target = e.target instanceof Element ? e.target.closest("[data-tooltip]") : null;
+      if (!target) return;
+      const related = e.relatedTarget instanceof Element ? e.relatedTarget.closest("[data-tooltip]") : null;
+      if (related === target) return;
+      if (related && sidebar.contains(related)) {
+        showNavTooltip(related);
+      } else {
+        hideNavTooltip();
+      }
+    }, true);
+    sidebar.addEventListener("focusin", (e) => {
+      const target = e.target instanceof Element ? e.target.closest("[data-tooltip]") : null;
+      if (target && sidebar.contains(target) && target.matches(":focus-visible")) {
+        showNavTooltip(target);
+      }
+    }, true);
+    sidebar.addEventListener("focusout", (e) => {
+      const target = e.target instanceof Element ? e.target.closest("[data-tooltip]") : null;
+      if (target && target === tooltipTarget) hideNavTooltip();
+    }, true);
+
+    tooltipAttrObserver.observe(sidebar, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-tooltip"]
+    });
+
+    window.addEventListener("resize", hideNavTooltip);
+    window.addEventListener("blur", hideNavTooltip);
+    window.addEventListener("scroll", hideNavTooltip, true);
+  }
+
   function init() {
     const left = document.querySelector(".sidebar-left");
     const header = document.querySelector(".page-header");
 
     if (left) scrambleSubtree(left, { maxDelay: 85, maxNodes: 36 });
     if (header) scrambleSubtree(header, { maxDelay: 85, maxNodes: 16 });
+    ensureNavTooltip();
+    bindNavTooltips();
 
     const content = document.getElementById("content");
     if (content && content.children.length) handleContentUpdate();
@@ -1184,9 +1461,112 @@
     });
   }
 
+  function createScrambleText(rawText, opts) {
+    const text = String(rawText == null ? "" : rawText);
+    const chars = [...text];
+    const duration = opts && typeof opts.duration === "number"
+      ? Math.min(160, Math.max(120, Math.round(opts.duration)))
+      : 150;
+    if (!chars.length || !HAS_ALNUM.test(text)) {
+      return {
+        text,
+        chars,
+        duration,
+        sample: () => [{ text, glyph: false }]
+      };
+    }
+    const thresholds = buildClusterThresholds(chars);
+    const stepMs = 38;
+    let lastStepIdx = -1;
+    let cachedRuns = null;
+
+    function sample(progress, elapsedMs) {
+      const p = Math.max(0, Math.min(1, progress));
+      if (p >= 1) return [{ text, glyph: false }];
+      const stepIdx = typeof elapsedMs === "number" ? Math.floor(elapsedMs / stepMs) : -1;
+      if (stepIdx >= 0 && stepIdx === lastStepIdx && cachedRuns) {
+        return cachedRuns;
+      }
+      const runs = [];
+      let plainBuf = "";
+      let glyphBuf = "";
+      const flushPlain = () => {
+        if (plainBuf) { runs.push({ text: plainBuf, glyph: false }); plainBuf = ""; }
+      };
+      const flushGlyph = () => {
+        if (glyphBuf) { runs.push({ text: glyphBuf, glyph: true }); glyphBuf = ""; }
+      };
+      for (let i = 0; i < chars.length; i++) {
+        if (p >= thresholds[i]) {
+          flushGlyph();
+          plainBuf += chars[i];
+        } else {
+          flushPlain();
+          glyphBuf += GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+        }
+      }
+      flushGlyph();
+      flushPlain();
+      if (stepIdx >= 0) {
+        lastStepIdx = stepIdx;
+        cachedRuns = runs;
+      }
+      return runs;
+    }
+
+    return { text, chars, thresholds, duration, sample };
+  }
+
+  function refreshSubRows(sectionEl, opts) {
+    if (isReducedMotion() || !sectionEl || !sectionEl.isConnected) return;
+    markSubSectionManaged(sectionEl);
+    const cap = Math.max(1, Math.min((opts && typeof opts.cap === "number" ? opts.cap : 8), 8));
+    const stepMs = opts && typeof opts.stepMs === "number" ? opts.stepMs : 14;
+    const items = Array.from(sectionEl.querySelectorAll(".server-item.from-sub"));
+    let count = 0;
+    for (const item of items) {
+      if (count >= cap) break;
+      const isChanged = item.classList.contains("rift-new") || item.classList.contains("rift-updated");
+      const isSoft = item.classList.contains("rift-soft") || item.classList.contains("rift-settle");
+      if (!isChanged && !isSoft && !(opts && opts.all)) continue;
+      const delay = Math.min(count * stepMs, 110);
+      if (isChanged || (opts && opts.all)) {
+        const cityEl = item.querySelector(".server-city");
+        if (cityEl && cityEl.isConnected && !hasActiveScrambleForTarget(cityEl, getCleanText(cityEl))) {
+          scrambleWatchedElement(cityEl, { duration: 165, delay, force: true });
+        }
+      }
+      const pingEl = item.querySelector(".server-ping");
+      if (
+        pingEl &&
+        pingEl.isConnected &&
+        !pingEl.classList.contains("pinging") &&
+        !pingEl.closest("[data-rp-ping-anim='1']") &&
+        !hasActiveScrambleForTarget(pingEl, getCleanText(pingEl))
+      ) {
+        scrambleWatchedElement(pingEl, { duration: isChanged ? 160 : 135, delay, force: true });
+      }
+      count++;
+    }
+  }
+
+  window.RouteEffects = Object.assign(window.RouteEffects || {}, {
+    createScrambleText,
+    scrambleElement: scrambleWatchedElement,
+    refreshSubRows,
+    markSubSectionManaged
+  });
+
+  window.addEventListener("beforeunload", () => {
+    stopConnectingAnim(false);
+    observer.disconnect();
+    powerObserver.disconnect();
+  }, { once: true });
+
   if (document.readyState === "loading") {
     window.addEventListener("DOMContentLoaded", init, { once: true });
   } else {
     init();
   }
 })();
+

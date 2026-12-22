@@ -104,7 +104,7 @@
             android:name=".vpn.RoutePanelTileService"
             android:exported="true"
             android:icon="@drawable/ic_qs_routepanel"
-            android:label="RoutePanel"
+            android:label="Rift"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -114,7 +114,7 @@
         <receiver
             android:name=".vpn.RoutePanelWidgetProvider"
             android:exported="true"
-            android:label="RoutePanel · Тёмный">
+            android:label="Rift · Тёмный">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.routepanel.android.WIDGET_TOGGLE" />
@@ -127,7 +127,7 @@
         <receiver
             android:name=".vpn.RoutePanelLightWidgetProvider"
             android:exported="true"
-            android:label="RoutePanel · Светлый">
+            android:label="Rift · Светлый">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.routepanel.android.WIDGET_TOGGLE" />
@@ -140,7 +140,7 @@
         <receiver
             android:name=".vpn.RoutePanelMiniWidgetProvider"
             android:exported="true"
-            android:label="RoutePanel · Мини 1×1">
+            android:label="Rift · Мини 1×1">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.routepanel.android.WIDGET_TOGGLE" />

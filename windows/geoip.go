@@ -224,7 +224,7 @@ func fetchIPWhoIs(ctx context.Context, ip string) (geoInfo, bool) {
 	if err != nil {
 		return geoInfo{}, false
 	}
-	req.Header.Set("User-Agent", "RoutePanel/0.1")
+	req.Header.Set("User-Agent", "Rift/0.1")
 	resp, err := geoClient.Do(req)
 	if err != nil {
 		return geoInfo{}, false
@@ -267,7 +267,7 @@ func fetchGeoJS(ctx context.Context, ip string) (geoInfo, bool) {
 	if err != nil {
 		return geoInfo{}, false
 	}
-	req.Header.Set("User-Agent", "RoutePanel/0.1")
+	req.Header.Set("User-Agent", "Rift/0.1")
 	resp, err := geoClient.Do(req)
 	if err != nil {
 		return geoInfo{}, false
