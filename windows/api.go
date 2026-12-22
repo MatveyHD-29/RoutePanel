@@ -732,6 +732,9 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 			return nil, fmt.Errorf("неизвестный стиль иконки")
 		}
 		app.state.AppIcon = input.Value
+		if activeNativeUI != nil {
+			activeNativeUI.setAppIcon(input.Value)
+		}
 	case "perf-settings":
 		if input.Perf == nil {
 			return nil, fmt.Errorf("не указаны параметры производительности")
@@ -1476,6 +1479,9 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	}
 	if _, ok := payload["appIcon"]; ok && contains([]string{"dark", "light", "blue", "metal"}, winState.AppIcon) {
 		app.state.AppIcon = winState.AppIcon
+		if activeNativeUI != nil {
+			activeNativeUI.setAppIcon(winState.AppIcon)
+		}
 	}
 
 	if err := app.save(); err != nil {

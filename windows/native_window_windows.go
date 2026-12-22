@@ -181,6 +181,50 @@ func (ui *nativeUI) setTheme(dark bool) {
 	})
 }
 
+func (ui *nativeUI) setAppIcon(style string) {
+	if ui == nil || ui.wv == nil {
+		return
+	}
+	nextSet := loadStatusIconSet(style)
+	if nextSet == nil {
+		return
+	}
+	ui.wv.Dispatch(func() {
+		oldSet := ui.statusIcons
+		ui.statusIcons = nextSet
+		status := "disconnected"
+		if ui.app != nil {
+			ui.app.mu.Lock()
+			if ui.app.connStatus != "" {
+				status = ui.app.connStatus
+			}
+			ui.app.mu.Unlock()
+		}
+		if pair, ok := nextSet.get(status); ok {
+			if base, okBase := nextSet.get("disconnected"); okBase {
+				if base.big != 0 {
+					sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, base.big)
+				}
+				if base.small != 0 {
+					sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, base.small)
+				}
+			}
+			if ui.trayHwnd != 0 && pair.small != 0 {
+				var nid notifyIconDataW
+				nid.CbSize = uint32(unsafe.Sizeof(nid))
+				nid.HWnd = ui.trayHwnd
+				nid.UID = 1
+				nid.UFlags = nifIcon
+				nid.HIcon = pair.small
+				shellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+			}
+		}
+		if oldSet != nil {
+			oldSet.destroy()
+		}
+	})
+}
+
 func (ui *nativeUI) setHidden(hidden bool) {
 	if ui == nil || ui.wv == nil {
 		return
@@ -392,8 +436,11 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	ui := &nativeUI{wv: wv, hwnd: hwnd, app: app}
 	activeNativeUI = ui
 
-	// Apply native status icon set (base + yellow/green/red corner badges)
-	ui.statusIcons = loadStatusIconSet()
+	// Apply native status icon set (base + yellow/green/red corner badges) for selected appIcon style
+	app.mu.Lock()
+	initialIconStyle := app.state.AppIcon
+	app.mu.Unlock()
+	ui.statusIcons = loadStatusIconSet(initialIconStyle)
 	if pair, ok := ui.statusIcons.get("disconnected"); ok {
 		if pair.big != 0 {
 			sendMessageW.Call(hwnd, wmSetIcon, iconBig, pair.big)

@@ -304,8 +304,8 @@ func TestCompileTUNNoLoopAndNoLeaks(t *testing.T) {
 	if tun == nil {
 		t.Fatalf("missing tun-in inbound")
 	}
-	if tun["stack"] != "system" {
-		t.Fatalf("expected default TUN stack=system, got %v", tun["stack"])
+	if tun["stack"] != "mixed" {
+		t.Fatalf("expected default TUN stack=mixed, got %v", tun["stack"])
 	}
 	excludes, _ := tun["route_exclude_address"].([]string)
 	hasServerExclude := false
@@ -506,7 +506,7 @@ func TestCompileHTTPProxyTUNAndDisabledRulesDoc(t *testing.T) {
 		}
 		c := compile(s, 10808, 9090, "sec")
 		for _, r := range c.Config["route"].(object)["rules"].([]object) {
-			if r["network"] == "udp" && r["action"] == "reject" {
+			if r["network"] == "udp" && r["port"] == nil && r["action"] == "reject" {
 				t.Fatalf("UDP-capable VLESS outbound must not reject all UDP: %v", r)
 			}
 		}

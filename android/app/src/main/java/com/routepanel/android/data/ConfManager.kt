@@ -228,8 +228,10 @@ object ConfManager {
                 endpoints.put(ep)
             } else {
                 ob.put("tag", tag)
-                // Mobile LTE/5G networks often drop TCP Fast Open SYN+data packets
+                // Mobile LTE/5G networks often drop TCP Fast Open SYN+data packets;
+                // disable mux to prevent head-of-line blocking on parallel video streams (TikTok/YouTube)
                 ob.remove("tcp_fast_open")
+                ob.remove("multiplex")
                 if (ob.optString("type") in setOf("http", "socks", "vless", "vmess", "trojan", "shadowsocks", "anytls", "naive")) {
                     if (!ob.has("connect_timeout")) ob.put("connect_timeout", "15s")
                     if (!ob.has("tcp_keep_alive")) ob.put("tcp_keep_alive", "30s")
@@ -283,14 +285,16 @@ object ConfManager {
         rawRules.add(
             JSONObject()
                 .put("action", "sniff")
-                .put("sniffer", JSONArray().put("http").put("tls").put("dns"))
-                .put("timeout", "300ms")
+                .put("sniffer", JSONArray().put("http").put("tls").put("dns").put("quic"))
+                .put("timeout", "200ms")
         )
         rawRules.add(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
         rawRules.add(JSONObject().put("ip_is_private", true).put("action", "route").put("outbound", "direct"))
         rawRules.add(JSONObject().put("ip_version", 6).put("action", "reject"))
         if (useRemoteDns) {
-            // Reject QUIC (UDP 443) so YouTube/Chrome fall back to TCP/HTTPS through proxy without region leaks
+            // Reject QUIC (UDP:443 + sniffed quic) immediately so TikTok/YouTube/Chrome fall back
+            // to stable TCP/HTTP2 through proxy without UDP drops or "unstable connection" stalls
+            rawRules.add(JSONObject().put("network", "udp").put("port", 443).put("action", "reject"))
             rawRules.add(JSONObject().put("protocol", "quic").put("action", "reject"))
             if (activeIsHttp) {
                 rawRules.add(JSONObject().put("network", "udp").put("action", "reject"))

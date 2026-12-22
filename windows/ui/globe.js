@@ -98,7 +98,11 @@ window.RouteGlobe = (function () {
   let mounted = false;
   let cleanupMount = null;
   let activeWake = null;
-  let camLon = NEUTRAL_LOC.lon, camLat = NEUTRAL_LOC.lat, camZoom = 1.18, connectMix = 0, pulsePhase = 0;
+  // Camera zoom factors (tweak CONNECTED_ZOOM to adjust zoom-in strength on connect)
+  const IDLE_ZOOM = 1.0;          // full overview of home country inside card margins
+  const CONNECTED_ZOOM = 1.42;    // noticeable zoom-in toward connected VPN country (1.32–1.50x)
+
+  let camLon = NEUTRAL_LOC.lon, camLat = NEUTRAL_LOC.lat, camZoom = IDLE_ZOOM, connectMix = 0, pulsePhase = 0;
   let idleLon = NEUTRAL_LOC.lon, idleLat = NEUTRAL_LOC.lat, isDragging = false, dragMoved = false, downX = 0, downY = 0, lastX = 0, lastY = 0;
   let wasConnected = false;
   let hasInitState = false;
@@ -160,7 +164,7 @@ window.RouteGlobe = (function () {
   let flyDuration = 0;
   let flyFromLon = NEUTRAL_LOC.lon;
   let flyFromLat = NEUTRAL_LOC.lat;
-  let flyFromZoom = 1.18;
+  let flyFromZoom = IDLE_ZOOM;
   let flyFromMix = 0;
   let hitTargets = [];
   let activeState = {
@@ -397,7 +401,7 @@ window.RouteGlobe = (function () {
         camLon = nextLon;
         camLat = nextLat;
       }
-      camZoom = 1.55;
+      camZoom = CONNECTED_ZOOM;
       connectMix = 1;
       return;
     }
@@ -431,7 +435,7 @@ window.RouteGlobe = (function () {
       resetPhaseState();
       camLon = idleLon;
       camLat = idleLat;
-      camZoom = 1.18;
+      camZoom = IDLE_ZOOM;
       connectMix = 0;
       return;
     }
@@ -917,7 +921,7 @@ window.RouteGlobe = (function () {
         resetPhaseState();
       }
       // If a fresh <canvas> just mounted mid-startup of a glitch phase, align start to first visible frame
-      if (!reduced && phase === "conn_glitch" && glitchSyncedToken !== phaseToken && now - phaseStart < 90) {
+      if (!reduced && (phase === "conn_glitch" || phase === "disc_glitch") && glitchSyncedToken !== phaseToken && now - phaseStart < 90) {
         glitchSyncedToken = phaseToken;
         phaseStart = now;
         glitchStart = now;
@@ -946,7 +950,7 @@ window.RouteGlobe = (function () {
         } else if (phase === "conn_fly" && now - phaseStart >= CONNECT_FLY_MS) {
           camLon = activeState.lon;
           camLat = activeState.lat;
-          camZoom = 1.55;
+          camZoom = CONNECTED_ZOOM;
           connectMix = 1;
           flyEnd = 0;
           phase = "reveal";
@@ -963,7 +967,7 @@ window.RouteGlobe = (function () {
         } else if (phase === "disc_fly" && now - phaseStart >= DISCONNECT_FLY_MS) {
           camLon = idleLon;
           camLat = idleLat;
-          camZoom = 1.18;
+          camZoom = IDLE_ZOOM;
           connectMix = 0;
           flyEnd = 0;
           phase = "disc_glitch";
@@ -971,6 +975,7 @@ window.RouteGlobe = (function () {
           glitchStart = now;
           glitchDuration = GLITCH_MS;
           glitchEnd = now + GLITCH_MS;
+          glitchSyncedToken = phaseToken;
         } else if (phase === "disc_glitch" && now - phaseStart >= GLITCH_MS) {
           glitchEnd = 0;
           phase = "disc_break";
@@ -1027,7 +1032,7 @@ window.RouteGlobe = (function () {
 
         const targetLon = connected ? activeState.lon : idleLon;
         const targetLat = connected ? activeState.lat : idleLat;
-        const targetZoom = connected ? 1.55 : 1.18;
+        const targetZoom = connected ? CONNECTED_ZOOM : IDLE_ZOOM;
         const targetMix = connected ? 1 : 0;
 
         // Single shared opacity driver per phase: departing country + dot + pill fade/strobe together
@@ -1066,7 +1071,7 @@ window.RouteGlobe = (function () {
         } else if (inDiscPost) {
           camLon = idleLon;
           camLat = idleLat;
-          camZoom = 1.18;
+          camZoom = IDLE_ZOOM;
           connectMix = 0;
         } else if (isRevealing) {
           camLon = targetLon;
@@ -1082,12 +1087,12 @@ window.RouteGlobe = (function () {
           connectMix += (targetMix - connectMix) * km;
         }
 
-        const baseRadius = Math.min(width, height) * 0.42 * camZoom;
         const narrowPadX = width < 560 ? Math.max(14, width * 0.055) : 14;
         const narrowPadY = height < 420 ? Math.max(14, height * 0.055) : 14;
         const maxRadiusX = Math.max(40, width * 0.5 - narrowPadX);
         const maxRadiusY = Math.max(40, height * 0.5 - narrowPadY);
-        const radius = Math.min(baseRadius, maxRadiusX, maxRadiusY);
+        const fitRadius = Math.min(Math.min(width, height) * 0.44, maxRadiusX, maxRadiusY);
+        const radius = fitRadius * camZoom;
         const cx = width * 0.5;
         const cy = height * 0.5;
         const rotLonRad = camLon * DEG;
@@ -1172,6 +1177,14 @@ window.RouteGlobe = (function () {
         // - disc_glitch: ONLY home location (strobing cleanly with glitch)
         // - disc_break: ONLY home location at 1
         // - reveal / idle: settled state at 1
+        const discGlitchProgress = phase === "disc_glitch"
+          ? Math.max(0, Math.min(1, (now - glitchStart) / Math.max(1, glitchDuration || GLITCH_MS)))
+          : 0;
+        // Single shared reveal curve for home country + neighbor pins exiting disc_glitch synchronously
+        const discHomeReveal = phase === "disc_glitch"
+          ? easeOutCubic(Math.min(1, Math.max(0, (discGlitchProgress - 0.24) / 0.68)))
+          : 0;
+
         let realHl = 0;
         let activeHl = 0;
         if (phase === "conn_glitch") {
@@ -1185,17 +1198,11 @@ window.RouteGlobe = (function () {
           realHl = 0;
         } else if (phase === "disc_fly") {
           const dFlyT = Math.max(0, Math.min(1, (now - phaseStart) / DISCONNECT_FLY_MS));
-          if (dFlyT < 0.64) {
-            activeHl = renderState.connected ? Math.max(0, 1 - easeInOutCubic(dFlyT / 0.64)) : 0;
-            realHl = 0;
-          } else {
-            activeHl = 0;
-            realHl = easeInOutCubic((dFlyT - 0.64) / 0.36) * 0.88;
-          }
+          activeHl = renderState.connected ? Math.max(0, 1 - easeInOutCubic(Math.min(1, dFlyT / 0.72))) : 0;
+          realHl = 0;
         } else if (phase === "disc_glitch") {
-          const gStep = Math.floor((now - glitchStart) / GLITCH_TUNING.stepMs) + 1;
           activeHl = 0;
-          realHl = gStep % 3 === 0 ? 0.88 : 1;
+          realHl = discHomeReveal;
         } else if (phase === "disc_break") {
           activeHl = 0;
           realHl = 1;
@@ -1415,13 +1422,10 @@ window.RouteGlobe = (function () {
         const pendingIdlePills = [];
         const showConnectedLayer = activeHl > 0.02 && renderState.connected;
         const showDisconnectedLayer = realHl > 0.02 && !showConnectedLayer;
-        const discGlitchProgress = phase === "disc_glitch"
-          ? Math.max(0, Math.min(1, (now - glitchStart) / Math.max(1, glitchDuration || GLITCH_MS)))
-          : 0;
         const idleNodesAlpha = phase === "conn_glitch"
           ? departFade
           : (phase === "disc_glitch"
-            ? easeOutCubic(Math.min(1, Math.max(0, (discGlitchProgress - 0.12) / 0.68)))
+            ? discHomeReveal
             : (!inTransition || phase === "disc_break" ? 1 : 0));
         const showIdleNodes = showDisconnectedLayer && idleNodesAlpha > 0.02;
 
@@ -1764,14 +1768,14 @@ window.RouteGlobe = (function () {
       if (nextConnected) {
         camLon = nextLon;
         camLat = nextLat;
-        camZoom = 1.55;
+        camZoom = CONNECTED_ZOOM;
         connectMix = 1;
       } else {
         camLon = nextRealLon;
         camLat = nextRealLat;
         idleLon = nextRealLon;
         idleLat = nextRealLat;
-        camZoom = 1.18;
+        camZoom = IDLE_ZOOM;
         connectMix = 0;
       }
     }

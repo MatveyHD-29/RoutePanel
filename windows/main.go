@@ -509,7 +509,7 @@ func (app *application) handler() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if r.URL.Path == "/world-110m.js" || r.URL.Path == "/icon.svg" || r.URL.Path == "/icon-light.svg" || r.URL.Path == "/icon-blue.svg" || r.URL.Path == "/icon-metal.svg" || r.URL.Path == "/icon-256.png" || r.URL.Path == "/favicon.ico" {
+		if r.URL.Path == "/world-110m.js" {
 			w.Header().Set("Cache-Control", "private, max-age=3600")
 		} else {
 			w.Header().Set("Cache-Control", "no-store")
