@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +46,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+/**
+ * Incremented on tab/section switches so all visible RiftText / CipherRevealText elements
+ * perform a synchronized Windows effects.js-style cipher decode sweep.
+ */
+val LocalRiftRevealEpoch = compositionLocalOf { 0 }
 
 private val RIFT_CIPHER_GLYPHS = charArrayOf('·', ':', '/', '_', '-', '0', '1', 'a', 'c', 'e', 'o', 'x')
 
@@ -53,8 +62,8 @@ private fun easeOutCubic(t: Float): Float {
 }
 
 /**
- * Cipher/scramble text reveal modeled after windows/ui/effects.js (180–260 ms, easeOutCubic),
- * respecting system Animator duration scale and avoiding allocations when idle.
+ * Cipher/scramble text reveal modeled 1:1 after windows/ui/effects.js (200–280 ms, easeOutCubic),
+ * triggers both on text changes AND on tab-switch reveal epochs with optional cascade delay.
  */
 @Composable
 fun CipherRevealText(
@@ -64,28 +73,35 @@ fun CipherRevealText(
     modifier: Modifier = Modifier,
     fontWeight: FontWeight = FontWeight.Normal,
     fontFamily: FontFamily? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
     tabularNums: Boolean = false,
-    durationMs: Long = 220L,
+    durationMs: Long = 240L,
+    delayMs: Long = 0L,
     animateOnMount: Boolean = true,
     maxLines: Int = 1
 ) {
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
+    val epoch = LocalRiftRevealEpoch.current
     var displayed by remember { mutableStateOf(text) }
-    var lastTarget by remember { mutableStateOf(if (animateOnMount) "" else text) }
+    var lastKey by remember { mutableStateOf(if (animateOnMount) "" else "$epoch|$text") }
 
-    LaunchedEffect(text) {
-        if (inPreview || text.isEmpty() || text == lastTarget) {
-            lastTarget = text
+    LaunchedEffect(text, epoch) {
+        val key = "$epoch|$text"
+        if (inPreview || text.isEmpty() || key == lastKey) {
+            lastKey = key
             displayed = text
             return@LaunchedEffect
         }
-        lastTarget = text
+        lastKey = key
         val scale = RiftGlobeConfig.animatorDurationScale(context)
         val dur = RiftGlobeConfig.scaledDuration(durationMs, scale)
         if (dur <= 0L) {
             displayed = text
             return@LaunchedEffect
+        }
+        if (delayMs > 0L) {
+            delay(RiftGlobeConfig.scaledDuration(delayMs, scale))
         }
         var startNanos = 0L
         val len = text.length
@@ -128,6 +144,7 @@ fun CipherRevealText(
         fontSize = fontSize,
         fontWeight = fontWeight,
         fontFamily = fontFamily,
+        letterSpacing = letterSpacing,
         maxLines = maxLines,
         softWrap = maxLines > 1,
         overflow = TextOverflow.Ellipsis,
@@ -319,26 +336,30 @@ fun RiftPingBadge(
         ).value
     } else 1f
 
+    val hasColor = ping != "пинг" && !isMeasuring
     Surface(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(RiftRadius.Pill),
-        color = bg
+        color = bg,
+        border = BorderStroke(1.dp, if (hasColor) fg.copy(alpha = if (p.isDark) 0.42f else 0.32f) else p.line)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp).alpha(pulseAlpha),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp).alpha(pulseAlpha),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (isMeasuring) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(p.accent))
-                Text("тест", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = p.muted)
+                Text("…", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = p.muted)
             } else {
-                RiftAnimatedNumberText(
+                CipherRevealText(
                     text = ping,
                     color = fg,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    tabularNums = true,
+                    durationMs = 200L
                 )
             }
         }

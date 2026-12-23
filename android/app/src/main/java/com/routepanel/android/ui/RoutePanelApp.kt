@@ -97,6 +97,10 @@ fun RoutePanelApp(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var routingSubTab by rememberSaveable { mutableIntStateOf(0) }
     var logsSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var revealEpoch by remember { mutableIntStateOf(0) }
+    var openAddServerTrigger by remember { mutableIntStateOf(0) }
+    var openAddRuleGroupTrigger by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tab, routingSubTab, logsSubTab) { revealEpoch++ }
     val p = rpPalette(state.theme == "dark")
 
     BackHandler(enabled = tab != 0) {
@@ -254,13 +258,15 @@ fun RoutePanelApp(
             val activeTitle = when (tab) {
                 0 -> "Главная"
                 1 -> "Серверы"
-                2 -> if (routingSubTab == 2) "Конфигурация" else "Маршрутизация"
+                2 -> "Маршрутизация"
                 3 -> "Логи и домены"
                 5 -> "Конфигурация"
                 else -> "Настройки"
             }
+            val logoStyle = if (p.isDark) "dark" else "light"
+            CompositionLocalProvider(LocalRiftRevealEpoch provides revealEpoch) {
             Column(Modifier.fillMaxSize()) {
-                // Compact mobile Rift header (1:1 with mockup: 24dp R mark + CipherRevealText title, no clutter)
+                // Compact mobile Rift header (1:1 with mockup: R mark + CipherRevealText title + contextual ⚡ / +)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -274,27 +280,72 @@ fun RoutePanelApp(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        RoutePanelLogo(style = state.appIcon, size = 26.dp)
+                        RoutePanelLogo(style = logoStyle, size = 26.dp)
                         CipherRevealText(
                             text = activeTitle,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             color = p.ink,
-                            durationMs = 220L,
-                            animateOnMount = false
+                            durationMs = 240L,
+                            animateOnMount = true
                         )
                     }
-                    if (isWide) {
-                        Surface(
-                            onClick = {
-                                repository.update { it.copy(theme = if (p.isDark) "light" else "dark") }
-                            },
-                            shape = RoundedCornerShape(RiftRadius.Control),
-                            color = p.card,
-                            border = BorderStroke(1.dp, p.line)
-                        ) {
-                            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                RiftSunIcon(tint = p.secondary, size = 18.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (tab == 1) {
+                            Surface(
+                                onClick = {
+                                    if (state.profiles.isNotEmpty()) {
+                                        scope.launch { state.profiles.forEach { launch { repository.pingProfile(it) } } }
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = p.elevated,
+                                border = BorderStroke(1.dp, p.lineStrong),
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Bolt, "Пинг всех", Modifier.size(18.dp), tint = p.ink)
+                                }
+                            }
+                            Surface(
+                                onClick = { openAddServerTrigger++ },
+                                shape = CircleShape,
+                                color = p.controlBg,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Add, "Добавить", Modifier.size(20.dp), tint = p.controlFg)
+                                }
+                            }
+                        } else if (tab == 2 && routingSubTab == 0) {
+                            Surface(
+                                onClick = { openAddRuleGroupTrigger++ },
+                                shape = CircleShape,
+                                color = p.controlBg,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Add, "Новая группа", Modifier.size(20.dp), tint = p.controlFg)
+                                }
+                            }
+                        } else if (isWide) {
+                            Surface(
+                                onClick = {
+                                    val nextDark = !p.isDark
+                                    val nextIcon = if (nextDark) "dark" else "light"
+                                    repository.update { it.copy(theme = nextIcon, appIcon = nextIcon) }
+                                    onChangeLauncherIcon(nextIcon)
+                                },
+                                shape = RoundedCornerShape(RiftRadius.Control),
+                                color = p.card,
+                                border = BorderStroke(1.dp, p.line)
+                            ) {
+                                Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                                    RiftSunIcon(tint = p.secondary, size = 18.dp)
+                                }
                             }
                         }
                     }
@@ -380,6 +431,7 @@ fun RoutePanelApp(
                                     state = state,
                                     pings = pings,
                                     geoMap = geoMap,
+                                    addTrigger = openAddServerTrigger,
                                     repository = repository,
                                     onSelectProfile = { prof ->
                                         val prev = state.profiles.find { it.id == state.activeProfileId }
@@ -399,9 +451,8 @@ fun RoutePanelApp(
                                     state = state,
                                     subTab = routingSubTab,
                                     onSubTabChange = { routingSubTab = it },
+                                    addGroupTrigger = openAddRuleGroupTrigger,
                                     repository = repository,
-                                    onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
-                                    onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
                                     onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                 )
                                 3 -> LogsScreen(
@@ -503,6 +554,7 @@ fun RoutePanelApp(
                         }
                     }
                 }
+            }
             }
 
             // Flat matte top-center toast
@@ -886,13 +938,13 @@ private fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                 ) {
-                    Text(
-                        "ЗАГРУЗКА",
+                    CipherRevealText(
+                        text = "ЗАГРУЗКА",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.45.sp,
                         color = p.muted,
-                        maxLines = 1
+                        durationMs = 200L
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -965,13 +1017,14 @@ private fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                 ) {
-                    Text(
-                        "ВЫГРУЗКА",
+                    CipherRevealText(
+                        text = "ВЫГРУЗКА",
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.45.sp,
                         color = p.muted,
-                        maxLines = 1
+                        durationMs = 200L,
+                        delayMs = 30L
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1177,6 +1230,7 @@ private fun ServersScreen(
     state: AppState,
     pings: Map<String, String>,
     geoMap: Map<String, AppRepository.GeoInfo>,
+    addTrigger: Int,
     repository: AppRepository,
     onSelectProfile: (Profile) -> Unit,
     onNotify: (String) -> Unit
@@ -1184,87 +1238,229 @@ private fun ServersScreen(
     val context = LocalContext.current
     val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
     val scope = rememberCoroutineScope()
-    var showAddServer by remember { mutableStateOf(false) }
-    var showAddSub by remember { mutableStateOf(false) }
+    var showAddModal by remember { mutableStateOf(false) }
+    var addModalTab by remember { mutableIntStateOf(0) } // 0 = Сервер, 1 = Подписка
     var renameProfileTarget by remember { mutableStateOf<Profile?>(null) }
     var renameSubTarget by remember { mutableStateOf<Subscription?>(null) }
     var collapsedSubs by remember { mutableStateOf(setOf<String>()) }
+    var search by remember { mutableStateOf("") }
+    var protoFilter by remember { mutableStateOf("ALL") }
 
-    val locals = state.profiles.filter { it.source.isEmpty() }
+    var lastAddTrigger by remember { mutableIntStateOf(addTrigger) }
+    LaunchedEffect(addTrigger) {
+        if (addTrigger != lastAddTrigger) {
+            lastAddTrigger = addTrigger
+            showAddModal = true
+        }
+    }
 
-    Column(Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 16.dp, end = 16.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Restrained Rift primary action button (graphite in light, matte elevated in dark — no loud blue)
-            val addBg = if (p.isDark) Color(0xFF1F2735) else Color(0xFF111318)
-            val addBorder = if (p.isDark) p.lineStrong else Color(0xFF111318)
+    fun matchesFilter(prof: Profile): Boolean {
+        val q = search.trim().lowercase()
+        if (q.isNotEmpty()) {
+            val g = geoMap[prof.server]
+            val hay = "${prof.name} ${prof.server} ${prof.shortProto} ${g?.country.orEmpty()} ${g?.city.orEmpty()}".lowercase()
+            if (!hay.contains(q)) return false
+        }
+        val proto = prof.shortProto.uppercase()
+        return when (protoFilter) {
+            "ALL" -> true
+            "SOCKS5" -> proto.contains("SOCKS")
+            "HTTP" -> proto == "HTTP" || proto == "HTTPS"
+            "VLESS" -> proto == "VLESS"
+            else -> !proto.contains("SOCKS") && proto != "HTTP" && proto != "HTTPS" && proto != "VLESS"
+        }
+    }
+
+    val locals = state.profiles.filter { it.source.isEmpty() && matchesFilter(it) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp + LocalBottomBarPadding.current)
+    ) {
+        // Search + Protocol Filters Card (1:1 with user's screenshot)
+        item(key = "servers-controls") {
             Surface(
-                onClick = { showAddServer = true },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(RiftRadius.Control),
-                color = addBg,
-                border = BorderStroke(1.dp, addBorder)
+                shape = RoundedCornerShape(RiftRadius.Panel),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("+ Сервер", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
-                }
-            }
-            PillBtn(p, "+ Подписка", primary = false, modifier = Modifier.weight(1f)) { showAddSub = true }
-            Surface(
-                onClick = {
-                    if (state.profiles.isEmpty()) {
-                        onNotify("Нет серверов для проверки")
-                    } else {
-                        onNotify("Проверка пинга всех серверов (${state.profiles.size})…")
-                        scope.launch { state.profiles.forEach { launch { repository.pingProfile(it) } } }
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        placeholder = { Text("Поиск сервера...", fontSize = 13.sp, color = p.muted) },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp), tint = p.muted) },
+                        trailingIcon = if (search.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { search = "" }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = p.muted)
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        colors = rpFieldColors(p),
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf("ALL" to "Все", "SOCKS5" to "SOCKS5", "HTTP" to "HTTP", "VLESS" to "VLESS").forEach { (key, label) ->
+                                val active = protoFilter == key
+                                Surface(
+                                    onClick = { protoFilter = key },
+                                    shape = RoundedCornerShape(RiftRadius.Small),
+                                    color = if (active) p.controlBg else p.stage,
+                                    border = BorderStroke(1.dp, if (active) p.controlBg else p.lineStrong)
+                                ) {
+                                    CipherRevealText(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (active) p.controlFg else p.secondary,
+                                        durationMs = 180L,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            val active = protoFilter == "OTHER"
+                            Surface(
+                                onClick = { protoFilter = "OTHER" },
+                                shape = RoundedCornerShape(RiftRadius.Small),
+                                color = if (active) p.controlBg else p.stage,
+                                border = BorderStroke(1.dp, if (active) p.controlBg else p.lineStrong)
+                            ) {
+                                CipherRevealText(
+                                    text = "Прочие",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) p.controlFg else p.secondary,
+                                    durationMs = 180L,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
-                },
-                shape = RoundedCornerShape(RiftRadius.Control),
-                color = p.panel,
-                border = BorderStroke(1.dp, p.lineStrong),
-                modifier = Modifier.height(38.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(Icons.Outlined.Bolt, "Пинг всех серверов", Modifier.size(17.dp), tint = p.ink)
-                    Text("Все", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                 }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarPadding.current)
-        ) {
-            if (locals.isNotEmpty()) {
-                item(key = "locals-header") {
-                    Text(
-                        "ЛОКАЛЬНЫЕ (${locals.size})",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.4.sp,
-                        color = p.muted,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
-                    )
+        if (locals.isNotEmpty()) {
+            item(key = "locals-header") {
+                CipherRevealText(
+                    text = "ЛОКАЛЬНЫЕ (${locals.size})",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.4.sp,
+                    color = p.muted,
+                    durationMs = 200L,
+                    modifier = Modifier.padding(top = 6.dp, start = 2.dp)
+                )
+            }
+            items(locals.indices.toList(), key = { locals[it].id }) { idx ->
+                val prof = locals[idx]
+                ServerRow(
+                    p = p,
+                    profile = prof,
+                    geo = geoMap[prof.server],
+                    selected = prof.id == state.activeProfileId,
+                    ping = pings[prof.id] ?: "пинг",
+                    cascadeDelayMs = (idx.coerceAtMost(8) * 20L),
+                    onClick = { onSelectProfile(prof) },
+                    onPing = { scope.launch { repository.pingProfile(prof) } },
+                    onRename = { renameProfileTarget = prof },
+                    onDelete = { repository.removeProfile(prof.id) }
+                )
+            }
+        }
+
+        state.subscriptions.forEach { sub ->
+            val subProfiles = state.profiles.filter { it.source == sub.id && matchesFilter(it) }
+            val isCollapsed = sub.id in collapsedSubs
+            item(key = "sub-head-${sub.id}") {
+                val chevronRot by animateFloatAsState(
+                    targetValue = if (isCollapsed) -90f else 0f,
+                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                    label = "sub_chev_${sub.id}"
+                )
+                // Separate flat subscription header card (1:1 with user's screenshot: ▾ Название (N) | ⚡ ✎ ↻ ×)
+                Surface(
+                    shape = RoundedCornerShape(RiftRadius.Card),
+                    color = p.card,
+                    border = BorderStroke(1.dp, p.line),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.ArrowDropDown,
+                                contentDescription = if (isCollapsed) "Развернуть" else "Свернуть",
+                                modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRot },
+                                tint = p.secondary
+                            )
+                            CipherRevealText(
+                                text = "${sub.name} (${subProfiles.size})",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = p.ink,
+                                durationMs = 220L
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                collapsedSubs = collapsedSubs - sub.id
+                                scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Outlined.Bolt, "Пинг группы", Modifier.size(15.dp), tint = p.muted)
+                        }
+                        IconButton(onClick = { renameSubTarget = sub }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(14.dp), tint = p.muted)
+                        }
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching { repository.refreshSubscription(sub.id) }
+                                        .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
+                                        .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                                }
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Outlined.Refresh, "Обновить", Modifier.size(15.dp), tint = p.muted)
+                        }
+                        IconButton(onClick = { repository.removeSubscription(sub.id) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = p.muted)
+                        }
+                    }
                 }
-                items(locals, key = { it.id }) { prof ->
+            }
+            if (!isCollapsed) {
+                items(subProfiles.indices.toList(), key = { subProfiles[it].id }) { idx ->
+                    val prof = subProfiles[idx]
                     ServerRow(
                         p = p,
                         profile = prof,
                         geo = geoMap[prof.server],
                         selected = prof.id == state.activeProfileId,
-                        insideSubContainer = false,
                         ping = pings[prof.id] ?: "пинг",
+                        cascadeDelayMs = (idx.coerceAtMost(8) * 20L),
                         onClick = { onSelectProfile(prof) },
                         onPing = { scope.launch { repository.pingProfile(prof) } },
                         onRename = { renameProfileTarget = prof },
@@ -1272,198 +1468,84 @@ private fun ServersScreen(
                     )
                 }
             }
+        }
 
-            state.subscriptions.forEach { sub ->
-                val subProfiles = state.profiles.filter { it.source == sub.id }
-                val isCollapsed = sub.id in collapsedSubs
-                item(key = "sub-group-${sub.id}") {
-                    var menuOpen by remember(sub.id) { mutableStateOf(false) }
-                    val chevronRotation by animateFloatAsState(
-                        targetValue = if (isCollapsed) 0f else 90f,
-                        animationSpec = tween(if (reducedMotion) 0 else 180),
-                        label = "sub_chevron_${sub.id}"
-                    )
-                    // Unified flat Rift container wrapping subscription header + animated server list
-                    Surface(
-                        shape = RoundedCornerShape(RiftRadius.Panel),
-                        color = p.card,
-                        border = BorderStroke(1.dp, p.line),
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                    ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Outlined.ChevronRight,
-                                    contentDescription = if (isCollapsed) "Развернуть" else "Свернуть",
-                                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
-                                    tint = p.secondary
-                                )
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = sub.name,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp,
-                                        color = p.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Серверов: ${subProfiles.size}",
-                                        fontSize = 11.sp,
-                                        color = p.muted
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        collapsedSubs = collapsedSubs - sub.id
-                                        onNotify("Пинг группы «${sub.name}»…")
-                                        scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
-                                    },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Bolt, "Пинг группы", Modifier.size(17.dp), tint = p.secondary)
-                                }
-                                Box {
-                                    IconButton(
-                                        onClick = { menuOpen = true },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.MoreVert, "Действия подписки", Modifier.size(18.dp), tint = p.secondary)
-                                    }
-                                    DropdownMenu(
-                                        expanded = menuOpen,
-                                        onDismissRequest = { menuOpen = false },
-                                        containerColor = p.elevated
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Обновить", fontSize = 13.sp, color = p.ink) },
-                                            leadingIcon = { Icon(Icons.Outlined.Refresh, null, Modifier.size(17.dp), tint = p.secondary) },
-                                            onClick = {
-                                                menuOpen = false
-                                                scope.launch {
-                                                    runCatching { repository.refreshSubscription(sub.id) }
-                                                        .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
-                                                        .onFailure { onNotify("Ошибка обновления: ${it.message}") }
-                                                }
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Переименовать", fontSize = 13.sp, color = p.ink) },
-                                            leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp), tint = p.secondary) },
-                                            onClick = {
-                                                menuOpen = false
-                                                renameSubTarget = sub
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Удалить", fontSize = 13.sp, color = p.err) },
-                                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(17.dp), tint = p.err) },
-                                            onClick = {
-                                                menuOpen = false
-                                                repository.removeSubscription(sub.id)
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            AnimatedVisibility(
-                                visible = !isCollapsed && subProfiles.isNotEmpty(),
-                                enter = expandVertically(tween(if (reducedMotion) 0 else 200)) + fadeIn(tween(if (reducedMotion) 0 else 160)),
-                                exit = shrinkVertically(tween(if (reducedMotion) 0 else 180)) + fadeOut(tween(if (reducedMotion) 0 else 120))
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    subProfiles.forEach { prof ->
-                                        HorizontalDivider(color = p.lineSubtle)
-                                        ServerRow(
-                                            p = p,
-                                            profile = prof,
-                                            geo = geoMap[prof.server],
-                                            selected = prof.id == state.activeProfileId,
-                                            insideSubContainer = true,
-                                            ping = pings[prof.id] ?: "пинг",
-                                            onClick = { onSelectProfile(prof) },
-                                            onPing = { scope.launch { repository.pingProfile(prof) } },
-                                            onRename = { renameProfileTarget = prof },
-                                            onDelete = { repository.removeProfile(prof.id) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (state.profiles.isEmpty() && state.subscriptions.isEmpty()) {
-                item {
-                    Text(
-                        "Добавьте серверы, подписку или нажмите «Импорт» вверху, чтобы перенести state.json с Windows.",
-                        color = p.muted,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(top = 20.dp)
-                    )
-                }
+        if (state.profiles.isEmpty() && state.subscriptions.isEmpty()) {
+            item {
+                Text(
+                    "Нажмите «+» вверху, чтобы добавить сервер или подписку.",
+                    color = p.muted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 16.dp, start = 4.dp)
+                )
             }
         }
     }
 
-    if (showAddServer) {
+    // Unified Add Dialog with 2 tabs: "Сервер" / "Подписка"
+    if (showAddModal) {
         var links by remember { mutableStateOf("") }
-        RpDialog(
-            p = p,
-            title = "Добавить серверы",
-            onDismiss = { showAddServer = false },
-            confirmButton = {
-                PillBtn(p, "Добавить", primary = true) {
-                    runCatching { repository.addProfilesFromText(links) }
-                        .onSuccess { (added, _) -> showAddServer = false; onNotify("Добавлено серверов: $added") }
-                        .onFailure { onNotify(it.message ?: "Ошибка импорта") }
-                }
-            }
-        ) {
-            OutlinedTextField(
-                value = links,
-                onValueChange = { links = it },
-                label = { Text("vless://, http://, socks5://, hy2://…") },
-                minLines = 4,
-                maxLines = 6,
-                colors = rpFieldColors(p),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-
-    if (showAddSub) {
         var subName by remember { mutableStateOf("") }
         var subUrl by remember { mutableStateOf("") }
         RpDialog(
             p = p,
-            title = "Добавить подписку",
-            onDismiss = { showAddSub = false },
+            title = if (addModalTab == 0) "Добавить сервер" else "Добавить подписку",
+            onDismiss = { showAddModal = false },
             confirmButton = {
-                PillBtn(p, "Загрузить", primary = true) {
-                    scope.launch {
-                        runCatching { repository.addSubscription(subName, subUrl) }
-                            .onSuccess { (n, c) -> showAddSub = false; onNotify("Подписка «$n» добавлена · серверов: $c") }
-                            .onFailure { onNotify("Ошибка: ${it.message}") }
+                PillBtn(p, if (addModalTab == 0) "Добавить" else "Загрузить", primary = true) {
+                    if (addModalTab == 0) {
+                        runCatching { repository.addProfilesFromText(links) }
+                            .onSuccess { (added, _) -> showAddModal = false; onNotify("Добавлено серверов: $added") }
+                            .onFailure { onNotify(it.message ?: "Ошибка импорта") }
+                    } else {
+                        scope.launch {
+                            runCatching { repository.addSubscription(subName, subUrl) }
+                                .onSuccess { (n, c) -> showAddModal = false; onNotify("Подписка «$n» добавлена · серверов: $c") }
+                                .onFailure { onNotify("Ошибка: ${it.message}") }
+                        }
                     }
                 }
             }
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = subName, onValueChange = { subName = it }, label = { Text("Название (необязательно)") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = subUrl, onValueChange = { subUrl = it }, label = { Text("URL подписки") }, singleLine = true, colors = rpFieldColors(p), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                RiftSegmentedControl(
+                    p = p,
+                    options = listOf("srv" to "Сервер", "sub" to "Подписка"),
+                    selectedKey = if (addModalTab == 0) "srv" else "sub",
+                    onSelect = { addModalTab = if (it == "srv") 0 else 1 },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (addModalTab == 0) {
+                    OutlinedTextField(
+                        value = links,
+                        onValueChange = { links = it },
+                        label = { Text("vless://, http://, socks5://, hy2://…") },
+                        minLines = 4,
+                        maxLines = 6,
+                        colors = rpFieldColors(p),
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = subName,
+                        onValueChange = { subName = it },
+                        label = { Text("Название (необязательно)") },
+                        singleLine = true,
+                        colors = rpFieldColors(p),
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = subUrl,
+                        onValueChange = { subUrl = it },
+                        label = { Text("URL подписки") },
+                        singleLine = true,
+                        colors = rpFieldColors(p),
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -1521,8 +1603,8 @@ private fun ServerRow(
     profile: Profile,
     geo: AppRepository.GeoInfo?,
     selected: Boolean,
-    insideSubContainer: Boolean,
     ping: String,
+    cascadeDelayMs: Long = 0L,
     onClick: () -> Unit,
     onPing: () -> Unit,
     onRename: () -> Unit,
@@ -1537,125 +1619,73 @@ private fun ServerRow(
         animationSpec = tween(if (reducedMotion) 0 else 100),
         label = "server_row_scale"
     )
-    var menuOpen by remember(profile.id) { mutableStateOf(false) }
     val rawAddr = "${profile.server}:${profile.serverPort}"
     val cleanTitle = stripLeadingFlag(profile.name).ifBlank { profile.name }
     val nodeCode = resolveNodeCountryCode(profile.name, geo?.countryCode)
-    val isRawName = cleanTitle.equals(rawAddr, ignoreCase = true) ||
-        cleanTitle.equals(profile.server, ignoreCase = true)
-    val subtitleText = if (isRawName) {
-        buildList {
-            val c = shortCountryName(geo?.country ?: "")
-            if (c.isNotBlank()) add(c)
-            if (!geo?.city.isNullOrBlank() && geo!!.city != geo.country) add(geo.city)
-        }.joinToString(", ").ifBlank { "Порт ${profile.serverPort}" }
+    val locText = buildList {
+        val c = shortCountryName(geo?.country ?: "")
+        if (c.isNotBlank()) add(c)
+        if (!geo?.city.isNullOrBlank() && geo!!.city != geo.country) add(geo.city)
+    }.joinToString(", ")
+    val subtitleLine = if (locText.isNotBlank()) {
+        "${profile.shortProto} · $locText"
+    } else if (cleanTitle.equals(rawAddr, true) || cleanTitle.equals(profile.server, true)) {
+        "${profile.shortProto} · Порт ${profile.serverPort}"
     } else {
-        rawAddr
+        "${profile.shortProto} · $rawAddr"
     }
 
-    val rowContent: @Composable () -> Unit = {
+    // Individual flat Rift server card (1:1 with user's screenshot: bare DE code | bold title + proto · loc | bordered ping pill | ✎ ×)
+    Surface(
+        shape = RoundedCornerShape(RiftRadius.Card),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(RiftRadius.Card))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        color = if (selected) p.navActiveBg else p.card,
+        border = BorderStroke(1.dp, if (selected) p.navActiveBorder else p.line)
+    ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (nodeCode.length == 2) {
-                Surface(
-                    shape = RoundedCornerShape(RiftRadius.Xs),
-                    color = if (selected) p.navActiveBg else p.panel,
-                    border = BorderStroke(1.dp, if (selected) p.navActiveBorder else p.line)
-                ) {
-                    Text(
-                        text = nodeCode,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (selected) p.navActiveInk else p.secondary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                Text(
+                    text = nodeCode,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = p.ink,
+                    modifier = Modifier.width(24.dp),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
+                CipherRevealText(
                     text = cleanTitle,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.5.sp,
                     color = p.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    durationMs = 220L,
+                    delayMs = cascadeDelayMs
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(shape = RoundedCornerShape(RiftRadius.Xs), color = p.panel, border = BorderStroke(1.dp, p.lineSubtle)) {
-                        Text(
-                            profile.shortProto,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = p.secondary,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
-                    Text(
-                        text = subtitleText,
-                        fontSize = 11.5.sp,
-                        color = p.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                CipherRevealText(
+                    text = subtitleLine,
+                    fontSize = 11.5.sp,
+                    color = p.muted,
+                    durationMs = 240L,
+                    delayMs = cascadeDelayMs + 20L
+                )
             }
             RiftPingBadge(ping = ping, p = p, onClick = onPing)
-            Box {
-                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Outlined.MoreVert, "Действия сервера", Modifier.size(17.dp), tint = p.muted)
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = p.elevated
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Проверить пинг", fontSize = 13.sp, color = p.ink) },
-                        leadingIcon = { Icon(Icons.Outlined.Bolt, null, Modifier.size(17.dp), tint = p.secondary) },
-                        onClick = { menuOpen = false; onPing() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Переименовать", fontSize = 13.sp, color = p.ink) },
-                        leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp), tint = p.secondary) },
-                        onClick = { menuOpen = false; onRename() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Удалить", fontSize = 13.sp, color = p.err) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(17.dp), tint = p.err) },
-                        onClick = { menuOpen = false; onDelete() }
-                    )
-                }
+            IconButton(onClick = onRename, modifier = Modifier.size(24.dp)) {
+                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(14.dp), tint = p.muted)
             }
-        }
-    }
-
-    if (insideSubContainer) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { scaleX = scale; scaleY = scale }
-                .background(if (selected) p.navActiveBg else Color.Transparent)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-        ) {
-            rowContent()
-        }
-    } else {
-        Surface(
-            shape = RoundedCornerShape(RiftRadius.Card),
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { scaleX = scale; scaleY = scale }
-                .clip(RoundedCornerShape(RiftRadius.Card))
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-            color = if (selected) p.navActiveBg else p.card,
-            border = BorderStroke(if (selected) 1.4.dp else 1.dp, if (selected) p.navActiveBorder else p.line)
-        ) {
-            rowContent()
+            IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
+                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(14.dp), tint = p.muted)
+            }
         }
     }
 }
@@ -1666,9 +1696,8 @@ private fun RoutingScreen(
     state: AppState,
     subTab: Int,
     onSubTabChange: (Int) -> Unit,
+    addGroupTrigger: Int,
     repository: AppRepository,
-    onImportConf: () -> Unit,
-    onExportConf: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val parsed = remember(state.confText) { ConfManager.parse(state.confText) }
@@ -1676,47 +1705,27 @@ private fun RoutingScreen(
     var editingGroup by remember { mutableStateOf<RuleGroup?>(null) }
     var creatingNew by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 16.dp, end = 16.dp)) {
+    var lastAddGroupTrigger by remember { mutableIntStateOf(addGroupTrigger) }
+    LaunchedEffect(addGroupTrigger) {
+        if (addGroupTrigger != lastAddGroupTrigger) {
+            lastAddGroupTrigger = addGroupTrigger
+            creatingNew = true
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(top = 6.dp, start = 12.dp, end = 12.dp)) {
+        // 2 compact tabs: Домены / Приложения (NO Конфиг!)
         Row(
-            Modifier.fillMaxWidth().padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                PillBtn(p, "Домены (${parsed.groups.size})", primary = subTab == 0) { onSubTabChange(0) }
-                PillBtn(p, "Приложения (${state.selectedApps.size})", primary = subTab == 1) { onSubTabChange(1) }
-                PillBtn(p, "Конфиг", primary = subTab == 2) { onSubTabChange(2) }
-            }
-            if (subTab == 0) {
-                Surface(
-                    onClick = { creatingNew = true },
-                    shape = CircleShape,
-                    color = p.accent,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Add, "Добавить группу", Modifier.size(20.dp), tint = Color.White)
-                    }
-                }
-            }
+            PillBtn(p, "Домены (${parsed.groups.size})", primary = subTab == 0) { onSubTabChange(0) }
+            PillBtn(p, "Приложения (${state.selectedApps.size})", primary = subTab == 1) { onSubTabChange(1) }
         }
 
         if (subTab == 1) {
             AppsRoutingSection(p = p, state = state, repository = repository, onNotify = onNotify)
-            return
-        }
-        if (subTab == 2) {
-            ConfigsScreen(
-                p = p,
-                state = state,
-                repository = repository,
-                onImportConf = onImportConf,
-                onExportConf = onExportConf,
-                onNotify = onNotify
-            )
             return
         }
 
@@ -1724,14 +1733,15 @@ private fun RoutingScreen(
             if (parsed.groups.isEmpty()) {
                 item {
                     Text(
-                        "Групп правил пока нет. Нажмите «+ Группа» или импортируйте конфиг с Windows.",
+                        "Групп правил пока нет. Нажмите «+» вверху или импортируйте конфиг.",
                         color = p.muted,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                 }
             }
-            items(parsed.groups, key = { it.name }) { g ->
+            items(parsed.groups.indices.toList(), key = { parsed.groups[it].name }) { idx ->
+                val g = parsed.groups[idx]
                 val isOpen = g.name in expanded
                 Surface(
                     shape = RoundedCornerShape(RiftRadius.Card),
@@ -1749,8 +1759,21 @@ private fun RoutingScreen(
                             ) {
                                 RuleGroupIcon(g.icon, 20.dp)
                                 Column {
-                                    Text(g.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink)
-                                    Text("${g.policy} · правил: ${g.rules.size}", fontSize = 11.sp, color = p.muted)
+                                    CipherRevealText(
+                                        text = g.name,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = p.ink,
+                                        durationMs = 220L,
+                                        delayMs = (idx.coerceAtMost(8) * 20L)
+                                    )
+                                    CipherRevealText(
+                                        text = "${g.policy} · правил: ${g.rules.size}",
+                                        fontSize = 11.sp,
+                                        color = p.muted,
+                                        durationMs = 240L,
+                                        delayMs = (idx.coerceAtMost(8) * 20L) + 20L
+                                    )
                                 }
                             }
                             IconButton(onClick = { editingGroup = g }, modifier = Modifier.size(30.dp)) {
@@ -1760,7 +1783,7 @@ private fun RoutingScreen(
                                 repository.update { it.copy(confText = ConfManager.deleteGroup(it.confText, g.name)) }
                                 onNotify("Группа «${g.name}» удалена")
                             }, modifier = Modifier.size(30.dp)) {
-                                Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = RpErr)
+                                Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = p.err)
                             }
                             Switch(
                                 checked = g.enabled,
@@ -2195,14 +2218,13 @@ private fun LogsScreen(
                                             Icon(Icons.Outlined.Check, null, Modifier.size(13.dp), tint = Color.White)
                                         }
                                     }
-                                    Text(
+                                    CipherRevealText(
                                         text = "*.${g.baseDomain}",
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 12.5.sp,
                                         color = p.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        durationMs = 220L,
                                         modifier = Modifier.weight(1f)
                                     )
                                     if (existingGroup != null) {
@@ -2487,8 +2509,8 @@ private fun SettingsScreen(
                         icon(if (isOpen) p.navActiveInk else p.secondary)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1)
-                        Text(subtitle, fontSize = 11.5.sp, color = p.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        CipherRevealText(text = title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink, durationMs = 220L)
+                        CipherRevealText(text = subtitle, fontSize = 11.5.sp, color = p.secondary, durationMs = 240L, delayMs = 25L)
                     }
                     Icon(
                         Icons.Outlined.ExpandMore,
@@ -2538,9 +2560,9 @@ private fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f).clickable { Updater.openGithub(context) }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Обновление", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink)
-                        Text(
-                            when {
+                        CipherRevealText(text = "Обновление", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink, durationMs = 200L)
+                        CipherRevealText(
+                            text = when {
                                 updating && downloadProgress in 0..100 -> "Скачивание… $downloadProgress%"
                                 updating -> "Проверка…"
                                 availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
@@ -2548,8 +2570,8 @@ private fun SettingsScreen(
                             },
                             fontSize = 11.5.sp,
                             color = if (availableUpdate?.available == true) p.accent else p.secondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            durationMs = 240L,
+                            delayMs = 25L
                         )
                     }
                     Surface(
@@ -2604,7 +2626,11 @@ private fun SettingsScreen(
                     Text("Тёмная тема", fontSize = 13.5.sp, color = p.ink)
                     Switch(
                         checked = p.isDark,
-                        onCheckedChange = { dark -> repository.update { it.copy(theme = if (dark) "dark" else "light") } }
+                        onCheckedChange = { dark ->
+                            val nextIcon = if (dark) "dark" else "light"
+                            repository.update { it.copy(theme = nextIcon, appIcon = nextIcon) }
+                            onChangeLauncherIcon(nextIcon)
+                        }
                     )
                 }
                 HorizontalDivider(color = p.lineSubtle)
@@ -2627,35 +2653,6 @@ private fun SettingsScreen(
                                         color = if (active) p.navActiveInk else p.muted,
                                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                                     )
-                                }
-                            }
-                        }
-                    }
-                }
-                HorizontalDivider(color = p.lineSubtle)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Иконка приложения", fontSize = 13.sp, color = p.secondary)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("dark" to "Тёмная", "light" to "Светлая", "blue" to "Синяя", "metal" to "Металл").forEach { (key, label) ->
-                            val sel = state.appIcon == key
-                            Surface(
-                                onClick = {
-                                    repository.update { it.copy(appIcon = key) }
-                                    onChangeLauncherIcon(key)
-                                    onNotify("Иконка изменена: $label")
-                                },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(RiftRadius.Card),
-                                color = if (sel) p.navActiveBg else p.panel,
-                                border = BorderStroke(if (sel) 1.5.dp else 1.dp, if (sel) p.navActiveBorder else p.line)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    RoutePanelLogo(style = key, size = 32.dp)
-                                    Text(label, fontSize = 11.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = if (sel) p.navActiveInk else p.ink, maxLines = 1, softWrap = false)
                                 }
                             }
                         }

@@ -17,14 +17,16 @@ var (
 	dwmapi                = syscall.NewLazyDLL("dwmapi.dll")
 	dwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
 
-	shell32           = syscall.NewLazyDLL("shell32.dll")
-	shellNotifyIconW  = shell32.NewProc("Shell_NotifyIconW")
-	extractIconW      = shell32.NewProc("ExtractIconW")
+	shell32                    = syscall.NewLazyDLL("shell32.dll")
+	shellNotifyIconW           = shell32.NewProc("Shell_NotifyIconW")
+	extractIconW               = shell32.NewProc("ExtractIconW")
+	setCurrentProcessAppUserID = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
 
 	showWindowProc       = user32.NewProc("ShowWindow")
 	setForegroundWindow  = user32.NewProc("SetForegroundWindow")
 	sendMessageW         = user32.NewProc("SendMessageW")
 	setWindowLongPtrW    = user32.NewProc("SetWindowLongPtrW")
+	setClassLongPtrW     = user32.NewProc("SetClassLongPtrW")
 	callWindowProcW      = user32.NewProc("CallWindowProcW")
 	createPopupMenu      = user32.NewProc("CreatePopupMenu")
 	appendMenuW          = user32.NewProc("AppendMenuW")
@@ -50,8 +52,10 @@ const (
 	wmLButtonDbl   = 0x0203
 	wmRButtonUp    = 0x0205
 
-	iconSmall = 0
-	iconBig   = 1
+	iconSmall   = 0
+	iconBig     = 1
+	gclpHIcon   = -14
+	gclpHIconSm = -34
 
 	dwmwaUseImmersiveDarkMode = 20
 
@@ -144,18 +148,18 @@ func (ui *nativeUI) setStatus(status string) {
 			// Keep clean base icon on the window itself so taskbar shows a single crisp overlay badge.
 			if base, ok := ui.statusIcons.get("disconnected"); ok {
 				if base.big != 0 {
-					sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, base.big)
+					applyWindowIcon(ui.hwnd, base.big, true)
 				}
 				if base.small != 0 {
-					sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, base.small)
+					applyWindowIcon(ui.hwnd, base.small, false)
 				}
 			}
 		} else {
 			if pair.big != 0 {
-				sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, pair.big)
+				applyWindowIcon(ui.hwnd, pair.big, true)
 			}
 			if pair.small != 0 {
-				sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, pair.small)
+				applyWindowIcon(ui.hwnd, pair.small, false)
 			}
 		}
 		if ui.trayHwnd != 0 && pair.small != 0 {
@@ -203,10 +207,10 @@ func (ui *nativeUI) setAppIcon(style string) {
 		if pair, ok := nextSet.get(status); ok {
 			if base, okBase := nextSet.get("disconnected"); okBase {
 				if base.big != 0 {
-					sendMessageW.Call(ui.hwnd, wmSetIcon, iconBig, base.big)
+					applyWindowIcon(ui.hwnd, base.big, true)
 				}
 				if base.small != 0 {
-					sendMessageW.Call(ui.hwnd, wmSetIcon, iconSmall, base.small)
+					applyWindowIcon(ui.hwnd, base.small, false)
 				}
 			}
 			if ui.trayHwnd != 0 && pair.small != 0 {
@@ -406,9 +410,30 @@ func (ui *nativeUI) removeTray() {
 	}
 }
 
+func applyWindowIcon(hwnd, hIcon uintptr, big bool) {
+	if hwnd == 0 || hIcon == 0 {
+		return
+	}
+	if big {
+		sendMessageW.Call(hwnd, wmSetIcon, iconBig, hIcon)
+		gclp := gclpHIcon
+		setClassLongPtrW.Call(hwnd, uintptr(gclp), hIcon)
+	} else {
+		sendMessageW.Call(hwnd, wmSetIcon, iconSmall, hIcon)
+		gclp := gclpHIconSm
+		setClassLongPtrW.Call(hwnd, uintptr(gclp), hIcon)
+	}
+}
+
 func runNativeWindow(app *application, address string, width, height int, dark bool, startHidden bool) bool {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+
+	// Fresh explicit AppUserModelID so Windows 11 taskbar uses the live Rift icon
+	// instead of stale pinned RoutePanel.exe IconCache entries.
+	if appID, err := syscall.UTF16PtrFromString("Rift.Client.V2"); err == nil {
+		setCurrentProcessAppUserID.Call(uintptr(unsafe.Pointer(appID)))
+	}
 
 	if width < 640 || width > 3840 {
 		width = 1280
@@ -443,10 +468,10 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 	ui.statusIcons = loadStatusIconSet(initialIconStyle)
 	if pair, ok := ui.statusIcons.get("disconnected"); ok {
 		if pair.big != 0 {
-			sendMessageW.Call(hwnd, wmSetIcon, iconBig, pair.big)
+			applyWindowIcon(hwnd, pair.big, true)
 		}
 		if pair.small != 0 {
-			sendMessageW.Call(hwnd, wmSetIcon, iconSmall, pair.small)
+			applyWindowIcon(hwnd, pair.small, false)
 			ui.hIcon = pair.small
 		}
 	} else if exe, err := os.Executable(); err == nil {
@@ -454,8 +479,8 @@ func runNativeWindow(app *application, address string, width, height int, dark b
 			hInst, _, _ := getModuleHandleW.Call(0)
 			if ico, _, _ := extractIconW.Call(hInst, uintptr(unsafe.Pointer(exePtr)), 0); ico > 1 {
 				ui.hIcon = ico
-				sendMessageW.Call(hwnd, wmSetIcon, iconBig, ico)
-				sendMessageW.Call(hwnd, wmSetIcon, iconSmall, ico)
+				applyWindowIcon(hwnd, ico, true)
+				applyWindowIcon(hwnd, ico, false)
 			}
 		}
 	}
