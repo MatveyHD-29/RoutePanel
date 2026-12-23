@@ -30,6 +30,8 @@ import java.time.Instant
 class AppRepository(private val context: Context) {
 
     companion object {
+        const val PING_TEST_URL = "http://cp.cloudflare.com/generate_204"
+        const val PING_TIMEOUT_MS = 3500
         @Volatile private var instance: AppRepository? = null
         fun getInstance(context: Context): AppRepository {
             return instance ?: synchronized(this) {
@@ -352,30 +354,37 @@ class AppRepository(private val context: Context) {
     suspend fun pingProfile(profile: Profile): String = withContext(Dispatchers.IO) {
         pingSem.withPermit {
             _pings.value = _pings.value + (profile.id to "…")
+            val mode = _state.value.pingMode
+            val vpnConnected = com.routepanel.android.vpn.RoutePanelVpnService.runtime.value.connected
+            val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard")
+
             val result = runCatching {
-                // 1. If VPN is running, prefer real end-to-end proxy delay via sing-box Clash API (works for UDP/Hysteria2 & TCP)
-                if (com.routepanel.android.vpn.RoutePanelVpnService.runtime.value.connected) {
+                // Mode "urltest" (default when connected) or UDP protocols while connected:
+                // Uses sing-box Clash API with plain HTTP 204 (no inner TLS handshake RTT inflation)
+                // and runs outside TUN (app package is excluded), avoiding double-tunneling.
+                if (vpnConnected && (mode != "tcp" || isUdpProto)) {
                     val clashMs = com.routepanel.android.vpn.RoutePanelVpnService.measureProxyDelay("node-${profile.id}")
                     if (clashMs > 0) return@runCatching "$clashMs мс"
                 }
 
-                // 2. For UDP protocols (Hysteria2 / WireGuard) when disconnected, TCP port is usually closed -> use ICMP reachability
-                val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard")
+                // Resolve DNS strictly BEFORE starting the timer so cold DNS lookup does not inflate RTT.
+                val resolvedAddr = InetAddress.getByName(profile.server)
+
                 if (isUdpProto) {
-                    val start = System.currentTimeMillis()
-                    val ok = InetAddress.getByName(profile.server).isReachable(2500)
+                    val start = android.os.SystemClock.elapsedRealtime()
+                    val ok = resolvedAddr.isReachable(2500)
                     if (ok) {
-                        val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
+                        val ms = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(1)
                         return@runCatching "$ms мс"
                     }
                 }
 
-                // 3. Standard TCP connect ping
-                val start = System.currentTimeMillis()
+                // Pure TCP connect RTT (TCPing) to the resolved IP:port (bypasses TUN because app is excluded)
+                val start = android.os.SystemClock.elapsedRealtime()
                 Socket().use { sock ->
-                    sock.connect(InetSocketAddress(profile.server, profile.serverPort), 3000)
+                    sock.connect(InetSocketAddress(resolvedAddr, profile.serverPort), 3000)
                 }
-                val ms = (System.currentTimeMillis() - start).coerceAtLeast(1)
+                val ms = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(1)
                 "$ms мс"
             }.getOrDefault("ошибка")
             _pings.value = _pings.value + (profile.id to result)
@@ -636,6 +645,8 @@ class AppRepository(private val context: Context) {
                 theme = root.optString("theme", "dark"),
                 appIcon = root.optString("appIcon", "dark"),
                 speedUnit = root.optString("speedUnit", "bytes").let { if (it == "bits") "bits" else "bytes" },
+                secureDns = root.optString("secureDns", "auto").ifBlank { "auto" },
+                pingMode = root.optString("pingMode", "urltest").let { if (it == "tcp") "tcp" else "urltest" },
                 subUpdateHours = root.optInt("subUpdateHours", 0),
                 appFilterMode = root.optString("appFilterMode", "all"),
                 selectedApps = apps,
@@ -652,6 +663,8 @@ class AppRepository(private val context: Context) {
             .put("theme", s.theme)
             .put("appIcon", s.appIcon)
             .put("speedUnit", s.speedUnit)
+            .put("secureDns", s.secureDns)
+            .put("pingMode", s.pingMode)
             .put("subUpdateHours", s.subUpdateHours)
             .put("appFilterMode", s.appFilterMode)
             .put("selectedApps", JSONArray(s.selectedApps))

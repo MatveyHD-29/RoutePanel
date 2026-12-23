@@ -47,8 +47,8 @@ func TestImportShadowrocketDocument(t *testing.T) {
 		t.Fatalf("issues %v, warnings %v", c.RouteIssues, c.Warnings)
 	}
 	rules := c.Config["route"].(object)["rules"].([]object)
-	// First 6 rules are system rules: sniff, hijack-dns, ip_is_private->direct, ip_version=6->reject, udp:443->reject, quic->reject
-	if len(rules) != 10 || rules[6]["action"] != "reject" || rules[9]["outbound"] != "proxy" {
+	// First 5 rules are system rules (non-TUN): sniff, hijack-dns, ip_version=6->reject, udp:443->reject, quic->reject
+	if len(rules) != 9 || rules[5]["action"] != "reject" || rules[8]["outbound"] != "proxy" {
 		t.Fatalf("unexpected rules %v", rules)
 	}
 }
@@ -130,7 +130,7 @@ func TestCoreRouting(t *testing.T) {
 		"Manual = select, Unavailable, SOCKS5\n" +
 		"[Rule]\nIP-CIDR,192.0.2.0/24,DIRECT\nDOMAIN-SUFFIX,localhost,VLESS\nUSER-AGENT,Line*,VLESS\nUSER-AGENT,Denied*,REJECT\nUSER-AGENT,ChainQA*,Fallback\nUSER-AGENT,ManualQA*,Manual\nIP-CIDR,127.0.0.1/32,SOCKS5,no-resolve\nDOMAIN,blocked.example,REJECT\nFINAL,REJECT\n" +
 		"[URL Rewrite]\n'^http://redirect.example(/.*)' 'https://example.com$1' 302\n"
-	s := state{Mode: "rules", Capture: "local", ActiveDoc: "fixture.conf", Profiles: []profile{vless, socks, chain, unavailable},
+	s := state{Mode: "rules", Capture: "local", ActiveDoc: "fixture.conf", DebugLog: true, Profiles: []profile{vless, socks, chain, unavailable},
 		Documents: []document{{Name: "fixture.conf", Text: conf, Enabled: true}}}
 	app := &application{dir: dir, binary: binary}
 	e, err := app.startEngine(ctx, s)

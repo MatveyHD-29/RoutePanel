@@ -3628,11 +3628,26 @@ function settings() {
       debugLog: Boolean(s.debugLog),
       disableHttpProxy: Boolean(s.disableHttpProxy),
       dnsStrategy: s.dnsStrategy || "prefer_ipv4",
+      secureDns: s.secureDns || "auto",
       tunStack: s.tunStack || "mixed",
       tunMtu: Number(s.tunMtu) || 1400,
       ...patch
     }
   }, current.running ? "Сохранено. Переподключите Rift для применения." : "Настройки производительности сохранены");
+  const secureDns = select(
+    {
+      auto: "Авто (DoH · Google + Cloudflare)",
+      "cloudflare-doh": "Cloudflare DoH (1.1.1.1)",
+      "google-doh": "Google DoH (8.8.8.8)",
+      "quad9-doh": "Quad9 DoH (9.9.9.9)",
+      "adguard-doh": "AdGuard DoH (94.140.14.14)",
+      "cloudflare-dot": "Cloudflare DoT (1.1.1.1:853)",
+      "google-dot": "Google DoT (8.8.8.8:853)",
+      udp: "Обычный UDP (8.8.8.8)"
+    },
+    s.secureDns || "auto",
+    value => savePerf({secureDns: value})
+  );
   const dnsStrategy = select(
     {prefer_ipv4: "Сначала IPv4 (быстрее на Windows)", ipv4_only: "Только IPv4", prefer_ipv6: "Сначала IPv6"},
     s.dnsStrategy || "prefer_ipv4",
@@ -3731,6 +3746,7 @@ function settings() {
 
   const netCard = panel("Сеть и производительность",
     setting("Режим подключения", capture),
+    setting("Защищённый DNS (DoH / DoT)", secureDns),
     setting("Стратегия DNS", dnsStrategy),
     setting("Стек TUN", tunStack),
     setting("MTU для TUN", tunMtu),

@@ -262,11 +262,9 @@ object ConfManager {
         val useRemoteDns = state.mode != "direct" && activeNodeTag.isNotEmpty()
 
         val dnsServers = JSONArray()
-            .put(JSONObject().put("type", "udp").put("tag", "dns-direct").put("server", "8.8.8.8"))
+            .put(secureDirectDnsServer(state.secureDns, "dns-direct"))
         if (useRemoteDns) {
-            dnsServers.put(
-                JSONObject().put("type", "https").put("tag", "dns-remote").put("server", "1.1.1.1").put("detour", "proxy")
-            )
+            dnsServers.put(secureRemoteDnsServer(state.secureDns, "dns-remote"))
         }
         val dns = JSONObject()
             .put("servers", dnsServers)
@@ -373,6 +371,26 @@ object ConfManager {
             .put("experimental", experimental)
         if (endpoints.length() > 0) root.put("endpoints", endpoints)
         return root
+    }
+
+    private fun secureDirectDnsServer(preset: String, tag: String): JSONObject = when (preset) {
+        "cloudflare-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "1.1.1.1")
+        "google-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8")
+        "quad9-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "9.9.9.9")
+        "adguard-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "94.140.14.14")
+        "cloudflare-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "1.1.1.1")
+        "google-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "8.8.8.8")
+        "udp" -> JSONObject().put("type", "udp").put("tag", tag).put("server", "8.8.8.8")
+        else -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8")
+    }
+
+    private fun secureRemoteDnsServer(preset: String, tag: String): JSONObject = when (preset) {
+        "google-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "8.8.8.8").put("detour", "proxy")
+        "quad9-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "9.9.9.9").put("detour", "proxy")
+        "adguard-doh" -> JSONObject().put("type", "https").put("tag", tag).put("server", "94.140.14.14").put("detour", "proxy")
+        "cloudflare-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "1.1.1.1").put("detour", "proxy")
+        "google-dot" -> JSONObject().put("type", "tls").put("tag", tag).put("server", "8.8.8.8").put("detour", "proxy")
+        else -> JSONObject().put("type", "https").put("tag", tag).put("server", "1.1.1.1").put("detour", "proxy")
     }
 
     private fun buildSingBoxRule(entry: RuleEntry, tag: String): JSONObject? {

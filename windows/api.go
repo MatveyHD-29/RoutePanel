@@ -21,6 +21,7 @@ type perfEdit struct {
 	DebugLog         bool   `json:"debugLog"`
 	DisableHTTPProxy bool   `json:"disableHttpProxy"`
 	DNSStrategy      string `json:"dnsStrategy"`
+	SecureDNS        string `json:"secureDns"`
 	TUNStack         string `json:"tunStack"`
 	TUNMTU           int    `json:"tunMtu"`
 }
@@ -742,6 +743,9 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		if input.Perf.DNSStrategy != "" && !contains([]string{"prefer_ipv4", "ipv4_only", "prefer_ipv6"}, input.Perf.DNSStrategy) {
 			return nil, fmt.Errorf("некорректная стратегия DNS")
 		}
+		if input.Perf.SecureDNS != "" && !contains([]string{"auto", "cloudflare-doh", "google-doh", "quad9-doh", "adguard-doh", "cloudflare-dot", "google-dot", "udp"}, input.Perf.SecureDNS) {
+			return nil, fmt.Errorf("некорректный режим защищённого DNS")
+		}
 		if input.Perf.TUNStack != "" && !contains([]string{"mixed", "system", "gvisor"}, input.Perf.TUNStack) {
 			return nil, fmt.Errorf("некорректный стек TUN")
 		}
@@ -751,6 +755,9 @@ func (app *application) apply(r *http.Request, input actionInput) (object, error
 		app.state.DebugLog = input.Perf.DebugLog
 		app.state.DisableHTTPProxy = input.Perf.DisableHTTPProxy
 		app.state.DNSStrategy = input.Perf.DNSStrategy
+		if input.Perf.SecureDNS != "" {
+			app.state.SecureDNS = input.Perf.SecureDNS
+		}
 		app.state.TUNStack = input.Perf.TUNStack
 		app.state.TUNMTU = input.Perf.TUNMTU
 	case "profile":
@@ -1455,6 +1462,9 @@ func (app *application) importBackupJSON(raw []byte) (object, error) {
 	}
 	if _, ok := payload["dnsStrategy"]; ok {
 		app.state.DNSStrategy = winState.DNSStrategy
+	}
+	if _, ok := payload["secureDns"]; ok && contains([]string{"auto", "cloudflare-doh", "google-doh", "quad9-doh", "adguard-doh", "cloudflare-dot", "google-dot", "udp"}, winState.SecureDNS) {
+		app.state.SecureDNS = winState.SecureDNS
 	}
 	if _, ok := payload["tunStack"]; ok {
 		app.state.TUNStack = winState.TUNStack

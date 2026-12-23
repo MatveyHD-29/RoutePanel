@@ -785,8 +785,10 @@ class RoutePanelVpnService : VpnService() {
 
     private fun measureDelayInternal(nodeTag: String): Int {
         if (apiPort <= 0 || apiSecret.isEmpty() || coreProcess?.isAlive != true) return 0
-        val encoded = java.net.URLEncoder.encode(nodeTag, "UTF-8")
-        val raw = callClashGet("/proxies/$encoded/delay?url=https://www.gstatic.com/generate_204&timeout=4000", readTimeoutMs = 4500)
+        val encodedTag = java.net.URLEncoder.encode(nodeTag, "UTF-8")
+        val encodedUrl = java.net.URLEncoder.encode(AppRepository.PING_TEST_URL, "UTF-8")
+        val timeout = AppRepository.PING_TIMEOUT_MS
+        val raw = callClashGet("/proxies/$encodedTag/delay?url=$encodedUrl&timeout=$timeout", readTimeoutMs = timeout + 500)
             ?: return 0
         return runCatching { JSONObject(raw).optInt("delay", 0) }.getOrDefault(0)
     }

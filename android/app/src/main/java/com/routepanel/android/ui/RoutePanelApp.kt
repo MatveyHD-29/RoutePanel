@@ -4,6 +4,9 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,6 +14,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -215,13 +225,24 @@ fun RoutePanelApp(
 
     RoutePanelTheme(darkTheme = p.isDark) {
         val dockHaptic = LocalHapticFeedback.current
-        val navItems = listOf(
+        val inPreviewRoot = LocalInspectionMode.current
+        val reducedRoot = !inPreviewRoot && RiftGlobeConfig.isReducedMotion(context)
+        // 5 clean breathing tabs on phones (Configs lives as a crisp sub-tab in Routing with RiftConfigsIcon);
+        // wide screens (>= 600dp) show all 6 rail items.
+        val phoneNavItems = listOf(
             Triple("Главная", "Главная", 0),
             Triple("Серверы", "Серверы", 1),
             Triple("Правила", "Правила", 2),
             Triple("Логи", "Логи", 3),
-            Triple("Конфиг", "Конфигурация", 4),
-            Triple("Настр.", "Настройки", 5)
+            Triple("Настройки", "Настройки", 4)
+        )
+        val wideNavItems = listOf(
+            Triple("Главная", "Главная", 0),
+            Triple("Серверы", "Серверы", 1),
+            Triple("Правила", "Правила", 2),
+            Triple("Логи", "Логи", 3),
+            Triple("Конфиг", "Конфигурация", 5),
+            Triple("Настройки", "Настройки", 4)
         )
         BoxWithConstraints(
             Modifier
@@ -229,8 +250,16 @@ fun RoutePanelApp(
                 .background(p.page)
         ) {
             val isWide = maxWidth >= 600.dp
+            val activeTitle = when (tab) {
+                0 -> "Главная"
+                1 -> "Серверы"
+                2 -> if (routingSubTab == 2) "Конфигурация" else "Правила"
+                3 -> "Логи и домены"
+                5 -> "Конфигурация"
+                else -> "Настройки"
+            }
             Column(Modifier.fillMaxSize()) {
-                // Flat matte Rift top header bar (1dp bottom divider, zero blur/glass)
+                // Flat matte Rift top header bar (1dp bottom divider) with smooth animated title
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -245,13 +274,23 @@ fun RoutePanelApp(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         RoutePanelLogo(style = state.appIcon, size = 28.dp)
-                        Text(
-                            text = navItems.getOrNull(tab)?.second ?: "Rift",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = p.ink,
-                            letterSpacing = (-0.3).sp
-                        )
+                        AnimatedContent(
+                            targetState = activeTitle,
+                            transitionSpec = {
+                                val d = if (reducedRoot) 0 else 170
+                                (fadeIn(tween(d)) + slideInVertically(tween(d)) { it / 3 }) togetherWith
+                                    (fadeOut(tween(d / 2)) + slideOutVertically(tween(d)) { -it / 3 })
+                            },
+                            label = "rift_header_title"
+                        ) { title ->
+                            Text(
+                                text = title,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = p.ink,
+                                letterSpacing = (-0.3).sp
+                            )
+                        }
                     }
                     Surface(
                         onClick = {
@@ -286,19 +325,14 @@ fun RoutePanelApp(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            navItems.forEach { (shortLabel, _, idx) ->
+                            wideNavItems.forEach { (shortLabel, _, idx) ->
                                 val active = tab == idx
-                                val tint = if (active) p.navActiveInk else p.muted
+                                val tint by animateColorAsState(if (active) p.navActiveInk else p.muted, tween(if (reducedRoot) 0 else 140), label = "rail_tint")
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(RiftRadius.Control))
                                         .background(if (active) p.navActiveBg else Color.Transparent)
-                                        .border(
-                                            if (active) 1.dp else 0.dp,
-                                            if (active) p.navActiveBorder else Color.Transparent,
-                                            RoundedCornerShape(RiftRadius.Control)
-                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
@@ -357,6 +391,7 @@ fun RoutePanelApp(
                                     p = p,
                                     state = state,
                                     pings = pings,
+                                    geoMap = geoMap,
                                     repository = repository,
                                     onSelectProfile = { prof ->
                                         val prev = state.profiles.find { it.id == state.activeProfileId }
@@ -377,6 +412,8 @@ fun RoutePanelApp(
                                     subTab = routingSubTab,
                                     onSubTabChange = { routingSubTab = it },
                                     repository = repository,
+                                    onImportConf = { importFileLauncher.launch(arrayOf("*/*")) },
+                                    onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
                                     onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                 )
                                 3 -> LogsScreen(
@@ -388,7 +425,7 @@ fun RoutePanelApp(
                                     repository = repository,
                                     onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                 )
-                                4 -> ConfigsScreen(
+                                5 -> ConfigsScreen(
                                     p = p,
                                     state = state,
                                     repository = repository,
@@ -396,7 +433,7 @@ fun RoutePanelApp(
                                     onExportConf = { exportConfLauncher.launch(state.confName.ifBlank { "rift.conf" }) },
                                     onNotify = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                 )
-                                5 -> SettingsScreen(
+                                else -> SettingsScreen(
                                     p = p,
                                     state = state,
                                     availableUpdate = availableUpdate,
@@ -414,7 +451,7 @@ fun RoutePanelApp(
                     }
                 }
 
-                // Flat matte Rift bottom navigation bar on phones (1dp top divider, zero blur/glass)
+                // Clean 5-tab flat matte bottom bar (top indicator bar + soft icon pill, zero heavy box borders)
                 if (!isWide) {
                     HorizontalDivider(color = p.lineSubtle, thickness = 1.dp)
                     Row(
@@ -422,24 +459,25 @@ fun RoutePanelApp(
                             .fillMaxWidth()
                             .background(p.page)
                             .navigationBarsPadding()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        navItems.forEach { (shortLabel, _, idx) ->
-                            val active = tab == idx
-                            val tint = if (active) p.navActiveInk else p.muted
-                            val itemShape = RoundedCornerShape(RiftRadius.Control)
+                        phoneNavItems.forEach { (label, _, idx) ->
+                            val active = tab == idx || (idx == 2 && tab == 5)
+                            val tint by animateColorAsState(
+                                targetValue = if (active) p.navActiveInk else p.muted,
+                                animationSpec = tween(if (reducedRoot) 0 else 150),
+                                label = "nav_tint_$idx"
+                            )
+                            val pillBg by animateColorAsState(
+                                targetValue = if (active) p.navActiveBg else Color.Transparent,
+                                animationSpec = tween(if (reducedRoot) 0 else 150),
+                                label = "nav_bg_$idx"
+                            )
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(itemShape)
-                                    .background(if (active) p.navActiveBg else Color.Transparent)
-                                    .border(
-                                        if (active) 1.dp else 0.dp,
-                                        if (active) p.navActiveBorder else Color.Transparent,
-                                        itemShape
-                                    )
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -450,15 +488,32 @@ fun RoutePanelApp(
                                             }
                                         }
                                     )
-                                    .padding(vertical = 7.dp),
+                                    .padding(bottom = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                RiftNavIcon(idx = idx, tint = tint, size = 19.dp)
+                                // Subtle flat top indicator bar
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (active) 24.dp else 0.dp)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(RiftRadius.Pill))
+                                        .background(if (active) p.accent else Color.Transparent)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clip(RoundedCornerShape(RiftRadius.Pill))
+                                        .background(pillBg)
+                                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    RiftNavIcon(idx = idx, tint = tint, size = 20.dp)
+                                }
                                 Text(
-                                    shortLabel,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    text = label,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     color = tint,
                                     maxLines = 1,
                                     softWrap = false
@@ -677,7 +732,8 @@ private fun HomeScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Top-left status capsule (matches Rift desktop)
+                // Top-left status capsule with smooth dot color & decode scramble reveal
+                val animDotColor by animateColorAsState(statusDotColor, tween(if (reducedMotion) 0 else 220), label = "stage_dot")
                 Surface(
                     modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
                     shape = RoundedCornerShape(RiftRadius.Pill),
@@ -689,19 +745,18 @@ private fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(statusDotColor))
-                        Text(
-                            statusBadgeText,
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(animDotColor))
+                        RiftScrambleText(
+                            text = statusBadgeText,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = p.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            durationMs = 190L
                         )
                     }
                 }
 
-                // Top-right coordinates capsule (matches Rift desktop)
+                // Top-right coordinates capsule with scramble decode
                 if (coordLabel.isNotBlank()) {
                     Surface(
                         modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
@@ -709,18 +764,28 @@ private fun HomeScreen(
                         color = p.card,
                         border = BorderStroke(1.dp, p.line)
                     ) {
-                        Text(
+                        RiftScrambleText(
                             text = coordLabel,
                             fontSize = 10.5.sp,
                             fontFamily = FontFamily.Monospace,
                             color = p.secondary,
-                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                            tabularNums = true,
+                            durationMs = 200L,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                         )
                     }
                 }
 
-                // Bottom-left active server selector capsule
+                // Bottom-left active server selector capsule (no duplicate IP:port, crisp alignment)
+                val activeDisplayTitle = remember(active, geo) {
+                    if (active == null) "Выберите сервер"
+                    else {
+                        val rawAddr = "${active.server}:${active.serverPort}"
+                        if (active.name.equals(rawAddr, true) && !geo?.country.isNullOrBlank()) {
+                            "${geo?.country} · ${active.server}"
+                        } else active.name
+                    }
+                }
                 Surface(
                     onClick = onOpenServers,
                     modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
@@ -733,17 +798,35 @@ private fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = active?.name ?: "Выберите сервер",
+                        if (geo != null && geo.countryCode.length == 2) {
+                            Text(
+                                text = geo.countryCode.uppercase(),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.accent
+                            )
+                        }
+                        RiftScrambleText(
+                            text = activeDisplayTitle,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = p.ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 200.dp)
+                            durationMs = 180L,
+                            modifier = Modifier.widthIn(max = 190.dp)
                         )
                         if (active != null) {
-                            Text(active.shortProto, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = p.muted)
+                            Surface(
+                                shape = RoundedCornerShape(RiftRadius.Xs),
+                                color = p.panel
+                            ) {
+                                Text(
+                                    active.shortProto,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.secondary,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                         Icon(Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = p.muted)
                     }
@@ -760,39 +843,70 @@ private fun HomeScreen(
             animationSpec = tween(if (reducedMotion) 0 else 110),
             label = "rift_power_scale"
         )
-        val ringColor = when {
-            isTransitioning -> p.warn
-            isConnectedVisual -> p.ok
-            else -> p.lineStrong
-        }
-        val iconTint = when {
-            isTransitioning -> p.warn
-            isConnectedVisual -> p.ok
-            else -> p.ink
+        val ringColor by animateColorAsState(
+            targetValue = when {
+                isTransitioning -> p.warn
+                isConnectedVisual -> p.ok
+                else -> p.lineStrong
+            },
+            animationSpec = tween(if (reducedMotion) 0 else 200),
+            label = "rift_ring_color"
+        )
+        val iconTint by animateColorAsState(
+            targetValue = when {
+                isTransitioning -> p.warn
+                isConnectedVisual -> p.ok
+                else -> p.ink
+            },
+            animationSpec = tween(if (reducedMotion) 0 else 200),
+            label = "rift_power_icon_tint"
+        )
+        val statusTitle = when {
+            isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
+            runtime.connected -> "Подключено"
+            else -> "Отключено"
         }
         val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
+        val triggerToggle = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (!reducedMotion) {
+                powerTransitioning = true
+                scope.launch {
+                    delay(RiftGlobeConfig.POWER_TRANSITION_MS)
+                    powerTransitioning = false
+                }
+            }
+            onToggleConnect()
+        }
 
         Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Flat Rift Power + Session Card
+            // Single cohesive Rift Power Card (no redundant extra button)
             Surface(
                 shape = RoundedCornerShape(RiftRadius.Card),
                 color = p.card,
                 border = BorderStroke(1.dp, p.line),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        scaleX = powerScale
+                        scaleY = powerScale
+                    }
+                    .clip(RoundedCornerShape(RiftRadius.Card))
+                    .clickable(
+                        interactionSource = powerInteraction,
+                        indication = null,
+                        onClick = triggerToggle
+                    )
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Clean Rift status-ring power button (no floating dot, no solid fill)
+                    // Clean Rift status-ring power indicator (no floating dot, no solid fill)
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
-                            .graphicsLayer {
-                                scaleX = powerScale
-                                scaleY = powerScale
-                            }
+                            .size(52.dp)
                             .drawBehind {
                                 val baseR = size.minDimension * 0.5f
                                 if (isTransitioning && !reducedMotion) {
@@ -812,76 +926,77 @@ private fun HomeScreen(
                                 width = if (isTransitioning || isConnectedVisual) 2.2.dp else 1.5.dp,
                                 color = ringColor,
                                 shape = CircleShape
-                            )
-                            .clickable(
-                                interactionSource = powerInteraction,
-                                indication = null,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    if (!reducedMotion) {
-                                        powerTransitioning = true
-                                        scope.launch {
-                                            delay(RiftGlobeConfig.POWER_TRANSITION_MS)
-                                            powerTransitioning = false
-                                        }
-                                    }
-                                    onToggleConnect()
-                                }
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Outlined.PowerSettingsNew,
                             contentDescription = "Питание",
-                            modifier = Modifier.size(25.dp),
+                            modifier = Modifier.size(24.dp),
                             tint = iconTint
                         )
                     }
 
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = when {
-                                isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
-                                runtime.connected -> "Подключено"
-                                else -> "Отключено"
+                        AnimatedContent(
+                            targetState = statusTitle,
+                            transitionSpec = {
+                                val d = if (reducedMotion) 0 else 160
+                                (fadeIn(tween(d)) + slideInVertically(tween(d)) { it / 4 }) togetherWith
+                                    (fadeOut(tween(d / 2)) + slideOutVertically(tween(d)) { -it / 4 })
                             },
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = when {
-                                isTransitioning -> p.warn
-                                runtime.connected -> p.ok
-                                else -> p.ink
-                            }
-                        )
-                        Text(
-                            text = if (runtime.connected) "Сессия $sess" else "Нажмите для подключения",
-                            fontSize = 12.sp,
-                            color = p.muted,
-                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    PillBtn(
-                        p = p,
-                        text = if (runtime.connected || runtime.connecting) "Откл." else "Вкл.",
-                        primary = !runtime.connected && !runtime.connecting
-                    ) {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (!reducedMotion) {
-                            powerTransitioning = true
-                            scope.launch {
-                                delay(RiftGlobeConfig.POWER_TRANSITION_MS)
-                                powerTransitioning = false
+                            label = "rift_status_title"
+                        ) { title ->
+                            Text(
+                                text = title,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = iconTint
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (runtime.connected) {
+                                Text("Сессия", fontSize = 12.sp, color = p.muted)
+                                RiftAnimatedNumberText(
+                                    text = sess,
+                                    color = p.secondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            } else {
+                                Text(
+                                    text = "Нажмите для подключения",
+                                    fontSize = 12.sp,
+                                    color = p.muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
-                        onToggleConnect()
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(RiftRadius.Pill),
+                        color = if (runtime.connected) p.ok.copy(alpha = if (p.isDark) 0.14f else 0.10f) else p.panel
+                    ) {
+                        Text(
+                            text = when {
+                                isTransitioning -> "…"
+                                runtime.connected -> "Отключить"
+                                else -> "Подключить"
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (runtime.connected) p.ok else p.secondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }
 
-            // 3-column Rift metrics row (ЗАГРУЗКА / ОТДАЧА / ЗАДЕРЖКА synced with Bytes/Bits)
+            // 3-column Rift metrics row with monochrome icons & smooth tabular-num ticker
+            val pingVal = if (runtime.connected && activePingText.isNotBlank()) activePingText else "—"
+            val (pingFg, _) = riftPingColors(pingVal, p)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -889,6 +1004,7 @@ private fun HomeScreen(
                 MetricCard(
                     p = p,
                     title = "ЗАГРУЗКА",
+                    icon = Icons.Outlined.ArrowDownward,
                     value = formatSpeed(runtime.downMbps, state.speedUnit),
                     sub = if (runtime.connected) formatBytes(runtime.downBytes) else "Нет сессии",
                     modifier = Modifier.weight(1f)
@@ -896,6 +1012,7 @@ private fun HomeScreen(
                 MetricCard(
                     p = p,
                     title = "ОТДАЧА",
+                    icon = Icons.Outlined.ArrowUpward,
                     value = formatSpeed(runtime.upMbps, state.speedUnit),
                     sub = if (runtime.connected) formatBytes(runtime.upBytes) else "Нет сессии",
                     modifier = Modifier.weight(1f)
@@ -903,19 +1020,25 @@ private fun HomeScreen(
                 MetricCard(
                     p = p,
                     title = "ЗАДЕРЖКА",
-                    value = if (runtime.connected && activePingText.isNotBlank()) activePingText else "—",
+                    icon = Icons.Outlined.Bolt,
+                    value = pingVal,
+                    valueColor = if (runtime.connected && activePingText.isNotBlank()) pingFg else p.ink,
                     sub = if (runtime.connected) "Активный узел" else "Ожидание",
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            // Flat matte 2-mode segmented control
+            // Flat matte 2-mode segmented control with monochrome icons & sliding indicator
             RiftSegmentedControl(
                 p = p,
                 options = listOf("rules" to "По правилам", "proxy" to "Всё через VPN"),
                 selectedKey = if (state.mode == "proxy") "proxy" else "rules",
                 onSelect = onSelectMode,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                icons = mapOf(
+                    "rules" to Icons.AutoMirrored.Outlined.AltRoute,
+                    "proxy" to Icons.Outlined.Public
+                )
             )
         }
     }
@@ -941,24 +1064,33 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun MetricCard(p: RpPalette, title: String, value: String, sub: String, modifier: Modifier = Modifier) {
+private fun MetricCard(
+    p: RpPalette,
+    title: String,
+    value: String,
+    sub: String,
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    valueColor: Color = p.ink
+) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(RiftRadius.Card),
         color = p.card,
         border = BorderStroke(1.dp, p.line)
     ) {
-        Column(Modifier.padding(horizontal = 11.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = p.muted, letterSpacing = 0.4.sp, maxLines = 1)
-            Text(
-                value,
-                fontWeight = FontWeight.Bold,
+        Column(Modifier.padding(horizontal = 11.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (icon != null) {
+                    Icon(icon, null, Modifier.size(11.dp), tint = p.muted)
+                }
+                Text(title, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = p.muted, letterSpacing = 0.4.sp, maxLines = 1)
+            }
+            RiftAnimatedNumberText(
+                text = value,
+                color = valueColor,
                 fontSize = 13.5.sp,
-                color = p.ink,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+                fontWeight = FontWeight.Bold
             )
             Text(sub, fontSize = 10.5.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -1086,10 +1218,13 @@ private fun ServersScreen(
     p: RpPalette,
     state: AppState,
     pings: Map<String, String>,
+    geoMap: Map<String, AppRepository.GeoInfo>,
     repository: AppRepository,
     onSelectProfile: (Profile) -> Unit,
     onNotify: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
     val scope = rememberCoroutineScope()
     var showAddServer by remember { mutableStateOf(false) }
     var showAddSub by remember { mutableStateOf(false) }
@@ -1100,8 +1235,26 @@ private fun ServersScreen(
     val locals = state.profiles.filter { it.source.isEmpty() }
 
     Column(Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 16.dp, end = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillBtn(p, "+ Сервер", primary = true, modifier = Modifier.weight(1f)) { showAddServer = true }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Soft flat Rift accent button (no blinding solid white block)
+            Surface(
+                onClick = { showAddServer = true },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(RiftRadius.Control),
+                color = p.accent,
+                border = BorderStroke(1.dp, p.accent)
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+ Сервер", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                }
+            }
             PillBtn(p, "+ Подписка", primary = false, modifier = Modifier.weight(1f)) { showAddSub = true }
             Surface(
                 onClick = {
@@ -1112,92 +1265,181 @@ private fun ServersScreen(
                         scope.launch { state.profiles.forEach { launch { repository.pingProfile(it) } } }
                     }
                 },
-                shape = CircleShape,
+                shape = RoundedCornerShape(RiftRadius.Control),
                 color = p.panel,
                 border = BorderStroke(1.dp, p.lineStrong),
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.height(38.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Bolt, "Пинг всех серверов", Modifier.size(19.dp), tint = p.ink)
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Outlined.Bolt, "Пинг всех серверов", Modifier.size(17.dp), tint = p.ink)
+                    Text("Все", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = p.ink)
                 }
             }
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(bottom = 16.dp + LocalBottomBarPadding.current)
         ) {
             if (locals.isNotEmpty()) {
-                item {
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("ЛОКАЛЬНЫЕ (${locals.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = p.muted)
-                        IconButton(onClick = { scope.launch { locals.forEach { launch { repository.pingProfile(it) } } } }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Outlined.Bolt, "Пинг", Modifier.size(16.dp), tint = p.muted)
-                        }
-                    }
+                item(key = "locals-header") {
+                    Text(
+                        "ЛОКАЛЬНЫЕ (${locals.size})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.4.sp,
+                        color = p.muted,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                    )
                 }
                 items(locals, key = { it.id }) { prof ->
-                    ServerRow(p, prof, prof.id == state.activeProfileId, false, pings[prof.id] ?: "пинг",
-                        { onSelectProfile(prof) },
-                        { scope.launch { repository.pingProfile(prof) } },
-                        { renameProfileTarget = prof },
-                        { repository.removeProfile(prof.id) })
+                    ServerRow(
+                        p = p,
+                        profile = prof,
+                        geo = geoMap[prof.server],
+                        selected = prof.id == state.activeProfileId,
+                        insideSubContainer = false,
+                        ping = pings[prof.id] ?: "пинг",
+                        onClick = { onSelectProfile(prof) },
+                        onPing = { scope.launch { repository.pingProfile(prof) } },
+                        onRename = { renameProfileTarget = prof },
+                        onDelete = { repository.removeProfile(prof.id) }
+                    )
                 }
             }
 
             state.subscriptions.forEach { sub ->
                 val subProfiles = state.profiles.filter { it.source == sub.id }
                 val isCollapsed = sub.id in collapsedSubs
-                item(key = "sub-${sub.id}") {
+                item(key = "sub-group-${sub.id}") {
+                    var menuOpen by remember(sub.id) { mutableStateOf(false) }
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (isCollapsed) 0f else 90f,
+                        animationSpec = tween(if (reducedMotion) 0 else 180),
+                        label = "sub_chevron_${sub.id}"
+                    )
+                    // Unified flat Rift container wrapping subscription header + animated server list
                     Surface(
-                        shape = RoundedCornerShape(RiftRadius.Card),
+                        shape = RoundedCornerShape(RiftRadius.Panel),
                         color = p.card,
                         border = BorderStroke(1.dp, p.line),
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.fillMaxWidth()) {
                             Row(
-                                Modifier.weight(1f).clickable {
-                                    collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
-                                },
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        collapsedSubs = if (isCollapsed) collapsedSubs - sub.id else collapsedSubs + sub.id
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(if (isCollapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore, null, Modifier.size(18.dp), tint = p.ink)
-                                Spacer(Modifier.width(4.dp))
-                                Text("${sub.name} (${subProfiles.size})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            IconButton(onClick = {
-                                collapsedSubs = collapsedSubs - sub.id
-                                scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
-                            }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Bolt, "Пинг", Modifier.size(16.dp), tint = p.muted)
-                            }
-                            IconButton(onClick = { renameSubTarget = sub }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(15.dp), tint = p.muted)
-                            }
-                            IconButton(onClick = {
-                                scope.launch {
-                                    runCatching { repository.refreshSubscription(sub.id) }
-                                        .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
-                                        .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                                Icon(
+                                    Icons.Outlined.ChevronRight,
+                                    contentDescription = if (isCollapsed) "Развернуть" else "Свернуть",
+                                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRotation },
+                                    tint = p.secondary
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = sub.name,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.5.sp,
+                                        color = p.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Серверов: ${subProfiles.size}",
+                                        fontSize = 11.sp,
+                                        color = p.muted
+                                    )
                                 }
-                            }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Refresh, "Обновить", Modifier.size(16.dp), tint = p.muted)
+                                IconButton(
+                                    onClick = {
+                                        collapsedSubs = collapsedSubs - sub.id
+                                        onNotify("Пинг группы «${sub.name}»…")
+                                        scope.launch { subProfiles.forEach { launch { repository.pingProfile(it) } } }
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Bolt, "Пинг группы", Modifier.size(17.dp), tint = p.secondary)
+                                }
+                                Box {
+                                    IconButton(
+                                        onClick = { menuOpen = true },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.MoreVert, "Действия подписки", Modifier.size(18.dp), tint = p.secondary)
+                                    }
+                                    DropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismissRequest = { menuOpen = false },
+                                        containerColor = p.elevated
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Обновить", fontSize = 13.sp, color = p.ink) },
+                                            leadingIcon = { Icon(Icons.Outlined.Refresh, null, Modifier.size(17.dp), tint = p.secondary) },
+                                            onClick = {
+                                                menuOpen = false
+                                                scope.launch {
+                                                    runCatching { repository.refreshSubscription(sub.id) }
+                                                        .onSuccess { (n, c) -> onNotify("Подписка «$n» обновлена · серверов: $c") }
+                                                        .onFailure { onNotify("Ошибка обновления: ${it.message}") }
+                                                }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Переименовать", fontSize = 13.sp, color = p.ink) },
+                                            leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp), tint = p.secondary) },
+                                            onClick = {
+                                                menuOpen = false
+                                                renameSubTarget = sub
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Удалить", fontSize = 13.sp, color = p.err) },
+                                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(17.dp), tint = p.err) },
+                                            onClick = {
+                                                menuOpen = false
+                                                repository.removeSubscription(sub.id)
+                                            }
+                                        )
+                                    }
+                                }
                             }
-                            IconButton(onClick = { repository.removeSubscription(sub.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(16.dp), tint = RpErr)
+
+                            AnimatedVisibility(
+                                visible = !isCollapsed && subProfiles.isNotEmpty(),
+                                enter = expandVertically(tween(if (reducedMotion) 0 else 200)) + fadeIn(tween(if (reducedMotion) 0 else 160)),
+                                exit = shrinkVertically(tween(if (reducedMotion) 0 else 180)) + fadeOut(tween(if (reducedMotion) 0 else 120))
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    subProfiles.forEach { prof ->
+                                        HorizontalDivider(color = p.lineSubtle)
+                                        ServerRow(
+                                            p = p,
+                                            profile = prof,
+                                            geo = geoMap[prof.server],
+                                            selected = prof.id == state.activeProfileId,
+                                            insideSubContainer = true,
+                                            ping = pings[prof.id] ?: "пинг",
+                                            onClick = { onSelectProfile(prof) },
+                                            onPing = { scope.launch { repository.pingProfile(prof) } },
+                                            onRename = { renameProfileTarget = prof },
+                                            onDelete = { repository.removeProfile(prof.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                if (!isCollapsed) {
-                    items(subProfiles, key = { it.id }) { prof ->
-                        ServerRow(p, prof, prof.id == state.activeProfileId, true, pings[prof.id] ?: "пинг",
-                            { onSelectProfile(prof) },
-                            { scope.launch { repository.pingProfile(prof) } },
-                            { renameProfileTarget = prof },
-                            { repository.removeProfile(prof.id) })
                     }
                 }
             }
@@ -1317,71 +1559,119 @@ private fun ServersScreen(
 private fun ServerRow(
     p: RpPalette,
     profile: Profile,
+    geo: AppRepository.GeoInfo?,
     selected: Boolean,
-    fromSub: Boolean,
+    insideSubContainer: Boolean,
     ping: String,
     onClick: () -> Unit,
     onPing: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val pingMs = ping.substringBefore(" ").toIntOrNull()
-    val pingColor = when {
-        ping == "ошибка" -> p.err
-        pingMs != null && pingMs < 100 -> p.ok
-        pingMs != null && pingMs < 250 -> p.warn
-        pingMs != null -> p.err
-        else -> p.muted
+    val context = LocalContext.current
+    val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = tween(if (reducedMotion) 0 else 100),
+        label = "server_row_scale"
+    )
+    val rawAddr = "${profile.server}:${profile.serverPort}"
+    val isRawName = profile.name.equals(rawAddr, ignoreCase = true) ||
+        profile.name.equals(profile.server, ignoreCase = true)
+    val subtitleText = if (isRawName) {
+        buildList {
+            if (!geo?.country.isNullOrBlank()) add(geo!!.country)
+            if (!geo?.city.isNullOrBlank() && geo!!.city != geo.country) add(geo.city)
+        }.joinToString(", ").ifBlank { "Порт ${profile.serverPort}" }
+    } else {
+        rawAddr
     }
-    val pingBg = when {
-        ping == "ошибка" || (pingMs != null && pingMs >= 250) -> p.err.copy(alpha = if (p.isDark) 0.16f else 0.12f)
-        pingMs != null && pingMs < 100 -> p.ok.copy(alpha = if (p.isDark) 0.16f else 0.12f)
-        pingMs != null -> p.warn.copy(alpha = if (p.isDark) 0.16f else 0.14f)
-        else -> p.panel
-    }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(RiftRadius.Card),
-        modifier = Modifier.fillMaxWidth().padding(start = if (fromSub) 8.dp else 0.dp),
-        color = if (selected) p.navActiveBg else p.card,
-        border = BorderStroke(if (selected) 1.4.dp else 1.dp, if (selected) p.navActiveBorder else p.line)
-    ) {
+
+    val rowContent: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(profile.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(shape = RoundedCornerShape(6.dp), color = p.accent.copy(alpha = 0.12f)) {
-                        Text(
-                            profile.shortProto,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = p.accent,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
-                    }
-                    Text("${profile.server}:${profile.serverPort}", fontSize = 11.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (geo != null && geo.countryCode.length == 2) {
+                Surface(
+                    shape = RoundedCornerShape(RiftRadius.Xs),
+                    color = if (selected) p.accent.copy(alpha = 0.16f) else p.panel,
+                    border = BorderStroke(1.dp, if (selected) p.navActiveBorder else p.line)
+                ) {
+                    Text(
+                        text = geo.countryCode.uppercase(),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) p.accent else p.secondary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
-            Surface(onClick = onPing, shape = RoundedCornerShape(RiftRadius.Pill), color = pingBg) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    ping,
-                    fontSize = 12.sp,
+                    text = profile.name,
                     fontWeight = FontWeight.SemiBold,
-                    color = pingColor,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    fontSize = 13.5.sp,
+                    color = p.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(shape = RoundedCornerShape(RiftRadius.Xs), color = p.accent.copy(alpha = 0.12f)) {
+                        Text(
+                            profile.shortProto,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.accent,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text(
+                        text = subtitleText,
+                        fontSize = 11.sp,
+                        color = p.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
+            RiftPingBadge(ping = ping, p = p, onClick = onPing)
             IconButton(onClick = onRename, modifier = Modifier.size(26.dp)) {
                 Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(15.dp), tint = p.muted)
             }
             IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
                 Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = p.err)
             }
+        }
+    }
+
+    if (insideSubContainer) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .background(if (selected) p.navActiveBg else Color.Transparent)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        ) {
+            rowContent()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(RiftRadius.Card),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(RoundedCornerShape(RiftRadius.Card))
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            color = if (selected) p.navActiveBg else p.card,
+            border = BorderStroke(if (selected) 1.4.dp else 1.dp, if (selected) p.navActiveBorder else p.line)
+        ) {
+            rowContent()
         }
     }
 }
@@ -1393,6 +1683,8 @@ private fun RoutingScreen(
     subTab: Int,
     onSubTabChange: (Int) -> Unit,
     repository: AppRepository,
+    onImportConf: () -> Unit,
+    onExportConf: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val parsed = remember(state.confText) { ConfManager.parse(state.confText) }
@@ -1401,19 +1693,28 @@ private fun RoutingScreen(
     var creatingNew by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().padding(top = LocalTopBarPadding.current, start = 16.dp, end = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillBtn(p, "Домены (${parsed.groups.size})", primary = subTab == 0) { onSubTabChange(0) }
-            PillBtn(p, "Приложения (${state.selectedApps.size})", primary = subTab == 1) { onSubTabChange(1) }
-            Spacer(Modifier.weight(1f))
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PillBtn(p, "Домены (${parsed.groups.size})", primary = subTab == 0) { onSubTabChange(0) }
+                PillBtn(p, "Приложения (${state.selectedApps.size})", primary = subTab == 1) { onSubTabChange(1) }
+                PillBtn(p, "Конфиг", primary = subTab == 2) { onSubTabChange(2) }
+            }
             if (subTab == 0) {
                 Surface(
                     onClick = { creatingNew = true },
                     shape = CircleShape,
-                    color = p.controlBg,
+                    color = p.accent,
                     modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Add, "Добавить группу", Modifier.size(20.dp), tint = p.controlFg)
+                        Icon(Icons.Outlined.Add, "Добавить группу", Modifier.size(20.dp), tint = Color.White)
                     }
                 }
             }
@@ -1421,6 +1722,17 @@ private fun RoutingScreen(
 
         if (subTab == 1) {
             AppsRoutingSection(p = p, state = state, repository = repository, onNotify = onNotify)
+            return
+        }
+        if (subTab == 2) {
+            ConfigsScreen(
+                p = p,
+                state = state,
+                repository = repository,
+                onImportConf = onImportConf,
+                onExportConf = onExportConf,
+                onNotify = onNotify
+            )
             return
         }
 
@@ -2231,6 +2543,95 @@ private fun SettingsScreen(
         if (showNet) {
             item {
                 Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Защищённый DNS (DoH / DoT)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
+                        Text(
+                            "Шифрует DNS-запросы напрямую и через VPN без утечек по открытому UDP:53.",
+                            fontSize = 12.sp,
+                            color = p.muted
+                        )
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                "auto" to "Авто (DoH)",
+                                "cloudflare-doh" to "Cloudflare DoH",
+                                "google-doh" to "Google DoH",
+                                "quad9-doh" to "Quad9 DoH",
+                                "adguard-doh" to "AdGuard DoH",
+                                "cloudflare-dot" to "Cloudflare DoT",
+                                "google-dot" to "Google DoT",
+                                "udp" to "UDP (8.8.8.8)"
+                            ).forEach { (key, label) ->
+                                val sel = state.secureDns == key
+                                Surface(
+                                    onClick = {
+                                        repository.update { it.copy(secureDns = key) }
+                                        onNotify("DNS: $label (переподключите VPN для применения)")
+                                    },
+                                    shape = RoundedCornerShape(RiftRadius.Pill),
+                                    color = if (sel) p.navActiveBg else p.panel,
+                                    border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
+                                ) {
+                                    Text(
+                                        label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (sel) p.navActiveInk else p.ink,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = p.line)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Метод замера пинга", fontSize = 13.5.sp, color = p.ink)
+                                Text(
+                                    if (state.pingMode == "tcp") "Чистый TCP RTT до сервера" else "HTTP 204 через прокси (cp.cloudflare.com)",
+                                    fontSize = 11.5.sp,
+                                    color = p.muted
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(RiftRadius.Control),
+                                color = p.panel,
+                                border = BorderStroke(1.dp, p.line)
+                            ) {
+                                Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    listOf("urltest" to "URL-test", "tcp" to "TCP").forEach { (mKey, mLabel) ->
+                                        val active = state.pingMode == mKey
+                                        Surface(
+                                            onClick = {
+                                                repository.update { it.copy(pingMode = mKey) }
+                                                onNotify("Замер пинга: $mLabel")
+                                            },
+                                            shape = RoundedCornerShape(RiftRadius.Small),
+                                            color = if (active) p.navActiveBg else Color.Transparent,
+                                            border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
+                                        ) {
+                                            Text(
+                                                text = mLabel,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (active) p.navActiveInk else p.muted,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             RiftConfigsIcon(tint = p.accent, size = 19.dp)
@@ -2468,8 +2869,8 @@ private fun RiftNavIcon(idx: Int, tint: Color, size: Dp = 20.dp) {
         1 -> RiftServersIcon(tint = tint, size = size)
         2 -> Icon(Icons.AutoMirrored.Outlined.AltRoute, "Правила", Modifier.size(size), tint = tint)
         3 -> Icon(Icons.AutoMirrored.Outlined.ShowChart, "Логи", Modifier.size(size), tint = tint)
-        4 -> RiftConfigsIcon(tint = tint, size = size)
-        else -> Icon(Icons.Outlined.Settings, "Настройки", Modifier.size(size), tint = tint)
+        4 -> Icon(Icons.Outlined.Settings, "Настройки", Modifier.size(size), tint = tint)
+        else -> RiftConfigsIcon(tint = tint, size = size)
     }
 }
 

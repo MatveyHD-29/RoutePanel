@@ -22,9 +22,10 @@ type state struct {
 	ActiveProfile    string         `json:"activeProfile"`
 	Mode             string         `json:"mode"`
 	Capture          string         `json:"capture"`
-	DebugLog         bool           `json:"debugLog,omitempty"`
-	DisableHTTPProxy bool           `json:"disableHttpProxy,omitempty"`
-	DNSStrategy      string         `json:"dnsStrategy,omitempty"`
+	DebugLog         bool              `json:"debugLog,omitempty"`
+	DisableHTTPProxy bool              `json:"disableHttpProxy,omitempty"`
+	DNSStrategy      string            `json:"dnsStrategy,omitempty"`
+	SecureDNS        string            `json:"secureDns,omitempty"`
 	TUNStack         string            `json:"tunStack,omitempty"`
 	TUNMTU           int               `json:"tunMtu,omitempty"`
 	SelectedMembers  map[string]string `json:"selectedMembers,omitempty"`
@@ -345,7 +346,7 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		}
 	}
 	dns := object{
-		"servers":  []object{{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"}},
+		"servers":  []object{secureDirectDNSServer(s.SecureDNS, "dns-direct")},
 		"final":    "dns-direct",
 		"strategy": strategy,
 	}
@@ -357,12 +358,13 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		if selectedIsHTTP || (s.Capture == "tun" && dns["strategy"] != "prefer_ipv6") {
 			dns["strategy"] = "ipv4_only"
 		}
-		if s.Capture == "tun" {
-			// Avoid local system DNS inside TUN to prevent a routing/DNS loop.
+		if s.Capture == "tun" || (s.SecureDNS != "udp" && general["dns-server"] == "") {
+			// Replace unencrypted OS "local" resolver with encrypted IP-based DoH/DoT
+			// to prevent TUN loops and ISP UDP:53 DNS leaks in both TUN and System Proxy modes.
 			if servers, ok := dns["servers"].([]object); ok {
 				for i := range servers {
 					if servers[i]["tag"] == "local" && servers[i]["type"] == "local" {
-						servers[i] = object{"type": "udp", "tag": "local", "server": "8.8.8.8"}
+						servers[i] = secureDirectDNSServer(s.SecureDNS, "local")
 					}
 				}
 			}
@@ -386,18 +388,18 @@ func compile(s state, port, apiPort int, secret string) compiled {
 			}
 		}
 		if !hasRemote {
-			servers = append(servers, object{"type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy"})
+			servers = append(servers, secureRemoteDNSServer(s.SecureDNS, "dns-remote"))
 		}
 		if s.Mode == "proxy" {
 			servers = []object{
-				{"type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy"},
-				{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"},
+				secureRemoteDNSServer(s.SecureDNS, "dns-remote"),
+				secureDirectDNSServer(s.SecureDNS, "dns-direct"),
 			}
 			dns["final"] = "dns-remote"
 			defaultResolver = "dns-direct"
 		} else if selectedIsHTTP || !resolveWithRules || general["dns-server"] == "" || strings.EqualFold(strings.TrimSpace(general["dns-server"]), "system") {
 			dns["final"] = "dns-remote"
-			// Strip direct UDP evaluate catch-all rules so proxied DNS goes through DoH dns-remote.
+			// Strip direct UDP evaluate catch-all rules so proxied DNS goes through encrypted dns-remote.
 			if existing, ok := dns["rules"].([]object); ok {
 				var kept []object
 				for _, r := range existing {
@@ -412,19 +414,16 @@ func compile(s state, port, apiPort int, secret string) compiled {
 					delete(dns, "rules")
 				}
 			}
-			defaultResolver = "local"
-			if s.Capture == "tun" {
-				defaultResolver = "dns-direct"
-				hasDirect := false
-				for _, srv := range servers {
-					if srv["tag"] == "dns-direct" {
-						hasDirect = true
-						break
-					}
+			defaultResolver = "dns-direct"
+			hasDirect := false
+			for _, srv := range servers {
+				if srv["tag"] == "dns-direct" {
+					hasDirect = true
+					break
 				}
-				if !hasDirect {
-					servers = append(servers, object{"type": "udp", "tag": "dns-direct", "server": "8.8.8.8"})
-				}
+			}
+			if !hasDirect {
+				servers = append(servers, secureDirectDNSServer(s.SecureDNS, "dns-direct"))
 			}
 		}
 		dns["servers"] = servers
@@ -434,16 +433,19 @@ func compile(s state, port, apiPort int, secret string) compiled {
 	rules := []object{
 		{"action": "sniff", "sniffer": []string{"http", "tls", "dns", "quic"}, "timeout": "200ms"},
 		{"protocol": "dns", "action": "hijack-dns"},
-		{
+	}
+	if s.Capture == "tun" {
+		rules = append(rules, object{
 			"type":     "logical",
 			"mode":     "and",
 			"action":   "route",
 			"outbound": "direct",
 			"rules": []object{
+				{"inbound": []string{"tun-in"}},
 				{"ip_is_private": true},
 				{"ip_cidr": []string{"198.18.0.0/15", "2001:2::/48"}, "invert": true},
 			},
-		},
+		})
 	}
 	if dns["strategy"] == "ipv4_only" && (s.Capture == "tun" || s.Mode != "direct") {
 		rules = append(rules, object{"ip_version": 6, "action": "reject"})
@@ -657,6 +659,44 @@ func compile(s state, port, apiPort int, secret string) compiled {
 		result.Config["endpoints"] = endpoints
 	}
 	return result
+}
+
+func secureDirectDNSServer(preset, tag string) object {
+	switch preset {
+	case "cloudflare-doh":
+		return object{"type": "https", "tag": tag, "server": "1.1.1.1"}
+	case "google-doh":
+		return object{"type": "https", "tag": tag, "server": "8.8.8.8"}
+	case "quad9-doh":
+		return object{"type": "https", "tag": tag, "server": "9.9.9.9"}
+	case "adguard-doh":
+		return object{"type": "https", "tag": tag, "server": "94.140.14.14"}
+	case "cloudflare-dot":
+		return object{"type": "tls", "tag": tag, "server": "1.1.1.1"}
+	case "google-dot":
+		return object{"type": "tls", "tag": tag, "server": "8.8.8.8"}
+	case "udp":
+		return object{"type": "udp", "tag": tag, "server": "8.8.8.8"}
+	default: // "auto" or empty: encrypted Google DoH by IP (zero plaintext UDP:53)
+		return object{"type": "https", "tag": tag, "server": "8.8.8.8"}
+	}
+}
+
+func secureRemoteDNSServer(preset, tag string) object {
+	switch preset {
+	case "google-doh":
+		return object{"type": "https", "tag": tag, "server": "8.8.8.8", "detour": "proxy"}
+	case "quad9-doh":
+		return object{"type": "https", "tag": tag, "server": "9.9.9.9", "detour": "proxy"}
+	case "adguard-doh":
+		return object{"type": "https", "tag": tag, "server": "94.140.14.14", "detour": "proxy"}
+	case "cloudflare-dot":
+		return object{"type": "tls", "tag": tag, "server": "1.1.1.1", "detour": "proxy"}
+	case "google-dot":
+		return object{"type": "tls", "tag": tag, "server": "8.8.8.8", "detour": "proxy"}
+	default: // "auto", "cloudflare-doh", "udp": encrypted Cloudflare DoH over proxy
+		return object{"type": "https", "tag": tag, "server": "1.1.1.1", "detour": "proxy"}
+	}
 }
 
 func tuneOutbound(outbound object) {
