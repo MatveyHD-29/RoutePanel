@@ -75,7 +75,7 @@ fun CipherRevealText(
     fontFamily: FontFamily? = null,
     letterSpacing: TextUnit = TextUnit.Unspecified,
     tabularNums: Boolean = false,
-    durationMs: Long = 240L,
+    durationMs: Long = 400L,
     delayMs: Long = 0L,
     animateOnMount: Boolean = true,
     maxLines: Int = 1
@@ -95,7 +95,7 @@ fun CipherRevealText(
         }
         lastKey = key
         val scale = RiftGlobeConfig.animatorDurationScale(context)
-        val dur = RiftGlobeConfig.scaledDuration(durationMs, scale)
+        val dur = RiftGlobeConfig.scaledDuration(durationMs.coerceAtLeast(380L), scale)
         if (dur <= 0L) {
             displayed = text
             return@LaunchedEffect
@@ -117,7 +117,7 @@ fun CipherRevealText(
                     done = true
                 } else {
                     val sb = StringBuilder(len)
-                    val tick = (elapsedMs / 24L).toInt()
+                    val tick = (elapsedMs / 36L).toInt()
                     for (i in 0 until len) {
                         val ch = text[i]
                         if (!ch.isLetterOrDigit()) {
