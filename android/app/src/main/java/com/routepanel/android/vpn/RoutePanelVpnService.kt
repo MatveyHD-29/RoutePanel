@@ -97,6 +97,10 @@ class RoutePanelVpnService : VpnService() {
             return activeInstance?.measureDelayInternal(nodeTag) ?: 0
         }
 
+        fun measureActiveUnifiedDelay(): Int {
+            return activeInstance?.measureActiveUnifiedDelayInternal() ?: 0
+        }
+
         fun setDomainRecording(context: Context, enabled: Boolean) {
             if (!_runtime.value.connected) return
             _runtime.value = _runtime.value.copy(recordingDomains = enabled)
@@ -135,6 +139,7 @@ class RoutePanelVpnService : VpnService() {
     @Volatile private var tproxyStarted = false
     private val stopLock = Any()
     private var apiPort = 0
+    private var mixedPort = 0
     private var apiSecret = ""
     @Volatile private var lastNotifText = "Подключено"
     @Volatile private var recordingDomains = false
@@ -244,6 +249,7 @@ class RoutePanelVpnService : VpnService() {
                     }
                 }
                 val proxyPort = freePort()
+                mixedPort = proxyPort
                 apiPort = freePort()
                 apiSecret = UUID.randomUUID().toString().replace("-", "")
 
@@ -782,6 +788,48 @@ class RoutePanelVpnService : VpnService() {
     }
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+
+    /**
+     * Unified-delay HTTP 204 test over the local mixed proxy (127.0.0.1:mixedPort):
+     * 1) Warmup request establishes proxy TCP + VLESS/Reality TLS + upstream keep-alive.
+     * 2) Timed 2nd request on the same warm socket measures pure 1-RTT tunnel latency without handshake inflation.
+     */
+    private fun measureActiveUnifiedDelayInternal(): Int {
+        val port = mixedPort
+        if (port <= 0 || coreProcess?.isAlive != true) return 0
+        val timeout = AppRepository.PING_TIMEOUT_MS
+        val host = AppRepository.PING_TEST_HOST
+        val url = AppRepository.PING_TEST_URL
+        return runCatching {
+            java.net.Socket().use { sock ->
+                sock.soTimeout = timeout
+                sock.tcpNoDelay = true
+                sock.connect(java.net.InetSocketAddress("127.0.0.1", port), 1500)
+                val out = sock.getOutputStream()
+                val reader = java.io.BufferedReader(java.io.InputStreamReader(sock.getInputStream(), Charsets.US_ASCII))
+
+                // 1) Warmup request (establishes tunnel & keep-alive)
+                val warmReq = "GET $url HTTP/1.1\r\nHost: $host\r\nConnection: keep-alive\r\n\r\n"
+                out.write(warmReq.toByteArray(Charsets.US_ASCII))
+                out.flush()
+                val warmStatus = reader.readLine() ?: return@runCatching 0
+                if (!warmStatus.startsWith("HTTP/1.")) return@runCatching 0
+                while (true) {
+                    val line = reader.readLine() ?: return@runCatching 0
+                    if (line.isEmpty()) break
+                }
+
+                // 2) Timed 2nd request on the already-warm tunnel socket
+                val timedReq = "GET $url HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
+                val start = android.os.SystemClock.elapsedRealtime()
+                out.write(timedReq.toByteArray(Charsets.US_ASCII))
+                out.flush()
+                val status = reader.readLine() ?: return@runCatching 0
+                val elapsed = (android.os.SystemClock.elapsedRealtime() - start).toInt().coerceAtLeast(1)
+                if (status.contains(" 204") || status.contains(" 200")) elapsed else 0
+            }
+        }.getOrDefault(0)
+    }
 
     private fun measureDelayInternal(nodeTag: String): Int {
         if (apiPort <= 0 || apiSecret.isEmpty() || coreProcess?.isAlive != true) return 0

@@ -73,6 +73,7 @@ import com.routepanel.android.data.*
 import com.routepanel.android.vpn.RoutePanelVpnService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 
 private val LocalTopBarPadding = compositionLocalOf { 0.dp }
@@ -488,21 +489,13 @@ fun RoutePanelApp(
                                             }
                                         }
                                     )
-                                    .padding(bottom = 4.dp),
+                                    .padding(vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                // Subtle flat top indicator bar
+                                // Single clean active indicator: soft icon pill (matching desktop Rift rail)
                                 Box(
                                     modifier = Modifier
-                                        .width(if (active) 24.dp else 0.dp)
-                                        .height(2.5.dp)
-                                        .clip(RoundedCornerShape(RiftRadius.Pill))
-                                        .background(if (active) p.accent else Color.Transparent)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 2.dp)
                                         .clip(RoundedCornerShape(RiftRadius.Pill))
                                         .background(pillBg)
                                         .padding(horizontal = 14.dp, vertical = 4.dp),
@@ -608,9 +601,9 @@ private fun HomeScreen(
             val better = prev == null || (isSel && !prev.selected) || (!prev.selected && ms > 0 && (prev.pingMs <= 0 || ms < prev.pingMs))
             if (better) {
                 grouped[key] = GlobeNode(
-                    code = code.ifEmpty { prof.name.take(3).uppercase() },
-                    country = g.country,
-                    label = prof.name,
+                    code = resolveNodeCountryCode(prof.name, code).ifEmpty { prof.name.take(3).uppercase() },
+                    country = shortCountryName(g.country),
+                    label = stripLeadingFlag(prof.name),
                     lat = g.lat,
                     lon = g.lon,
                     pingText = if (ms > 0) "$ms мс" else "",
@@ -619,7 +612,8 @@ private fun HomeScreen(
                 )
             }
         }
-        grouped.values.toList()
+        // Selected node first so its pill is always placed first and never hidden by a neighbor
+        grouped.values.sortedByDescending { it.selected }
     }
 
     val secondaryNodes = remember(runtime.connected, state.mode, state.confText, state.profiles, geoMap, active?.id) {
@@ -682,7 +676,7 @@ private fun HomeScreen(
     val coordLabel = if (displayGeo != null) {
         val ns = if (displayGeo.lat >= 0) "N" else "S"
         val ew = if (displayGeo.lon >= 0) "E" else "W"
-        String.format("%.2f° %s, %.2f° %s", abs(displayGeo.lat), ns, abs(displayGeo.lon), ew)
+        String.format(Locale.US, "%.2f° %s, %.2f° %s", abs(displayGeo.lat), ns, abs(displayGeo.lon), ew)
     } else ""
 
     val statusDotColor = when {
@@ -690,11 +684,13 @@ private fun HomeScreen(
         runtime.connected -> p.ok
         else -> p.muted
     }
-    val statusCountry = if (runtime.connected) {
-        geo?.country?.ifBlank { active?.name ?: "" } ?: ""
-    } else {
-        homeGeo?.country ?: ""
-    }
+    val statusCountry = shortCountryName(
+        if (runtime.connected) {
+            geo?.country?.ifBlank { active?.let { stripLeadingFlag(it.name) } ?: "" } ?: ""
+        } else {
+            homeGeo?.country ?: ""
+        }
+    )
     val statusBadgeText = buildString {
         append(
             when {
@@ -717,12 +713,12 @@ private fun HomeScreen(
                 RealWorldGlobe(
                     connected = runtime.connected,
                     dark = p.isDark,
-                    countryCode = geo?.countryCode ?: "",
-                    countryName = geo?.country ?: "",
+                    countryCode = resolveNodeCountryCode(active?.name ?: "", geo?.countryCode),
+                    countryName = shortCountryName(geo?.country ?: ""),
                     targetLat = geo?.lat ?: 50.1,
                     targetLon = geo?.lon ?: 14.4,
                     homeCountryCode = homeGeo?.countryCode ?: "",
-                    homeCountryName = homeGeo?.country ?: "",
+                    homeCountryName = shortCountryName(homeGeo?.country ?: ""),
                     homeLat = homeGeo?.lat ?: 55.75,
                     homeLon = homeGeo?.lon ?: 37.62,
                     activePingText = activePingText,
@@ -732,87 +728,112 @@ private fun HomeScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Top-left status capsule with smooth dot color & decode scramble reveal
+                // Top overlay Row: status pill (left, shrinks with ellipsis) + coords pill (right) — zero overlap on 360dp
                 val animDotColor by animateColorAsState(statusDotColor, tween(if (reducedMotion) 0 else 220), label = "stage_dot")
-                Surface(
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                    shape = RoundedCornerShape(RiftRadius.Pill),
-                    color = p.card,
-                    border = BorderStroke(1.dp, p.line)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(animDotColor))
-                        RiftScrambleText(
-                            text = statusBadgeText,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = p.ink,
-                            durationMs = 190L
-                        )
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        Surface(
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = p.card,
+                            border = BorderStroke(1.dp, p.line)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(animDotColor))
+                                CipherRevealText(
+                                    text = statusBadgeText,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.ink,
+                                    durationMs = 220L
+                                )
+                            }
+                        }
+                    }
+
+                    if (coordLabel.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = p.card,
+                            border = BorderStroke(1.dp, p.line)
+                        ) {
+                            CipherRevealText(
+                                text = coordLabel,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = p.secondary,
+                                tabularNums = true,
+                                durationMs = 240L,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
 
-                // Top-right coordinates capsule with scramble decode
-                if (coordLabel.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-                        shape = RoundedCornerShape(RiftRadius.Pill),
-                        color = p.card,
-                        border = BorderStroke(1.dp, p.line)
-                    ) {
-                        RiftScrambleText(
-                            text = coordLabel,
-                            fontSize = 10.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = p.secondary,
-                            tabularNums = true,
-                            durationMs = 200L,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                        )
-                    }
+                // Bottom-left active server selector capsule with crisp country mini-badge
+                val activeNodeCode = remember(active, geo) {
+                    if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
                 }
-
-                // Bottom-left active server selector capsule (no duplicate IP:port, crisp alignment)
                 val activeDisplayTitle = remember(active, geo) {
                     if (active == null) "Выберите сервер"
                     else {
+                        val cleanName = stripLeadingFlag(active.name)
                         val rawAddr = "${active.server}:${active.serverPort}"
-                        if (active.name.equals(rawAddr, true) && !geo?.country.isNullOrBlank()) {
-                            "${geo?.country} · ${active.server}"
-                        } else active.name
+                        val cName = shortCountryName(geo?.country ?: "")
+                        if (cleanName.equals(rawAddr, true) && cName.isNotBlank()) {
+                            "$cName · ${active.server}"
+                        } else cleanName.ifBlank { active.name }
                     }
                 }
                 Surface(
                     onClick = onOpenServers,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                        .widthIn(max = 290.dp),
                     shape = RoundedCornerShape(RiftRadius.Pill),
                     color = p.card,
                     border = BorderStroke(1.dp, p.line)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (geo != null && geo.countryCode.length == 2) {
-                            Text(
-                                text = geo.countryCode.uppercase(),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = p.accent
-                            )
+                        if (activeNodeCode.length == 2) {
+                            Surface(
+                                shape = RoundedCornerShape(RiftRadius.Xs),
+                                color = p.panel,
+                                border = BorderStroke(1.dp, p.line)
+                            ) {
+                                Text(
+                                    text = activeNodeCode,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = p.ink,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
-                        RiftScrambleText(
+                        CipherRevealText(
                             text = activeDisplayTitle,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = p.ink,
-                            durationMs = 180L,
-                            modifier = Modifier.widthIn(max = 190.dp)
+                            durationMs = 200L,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (active != null) {
                             Surface(
@@ -824,7 +845,9 @@ private fun HomeScreen(
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = p.secondary,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -938,22 +961,14 @@ private fun HomeScreen(
                     }
 
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        AnimatedContent(
-                            targetState = statusTitle,
-                            transitionSpec = {
-                                val d = if (reducedMotion) 0 else 160
-                                (fadeIn(tween(d)) + slideInVertically(tween(d)) { it / 4 }) togetherWith
-                                    (fadeOut(tween(d / 2)) + slideOutVertically(tween(d)) { -it / 4 })
-                            },
-                            label = "rift_status_title"
-                        ) { title ->
-                            Text(
-                                text = title,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = iconTint
-                            )
-                        }
+                        CipherRevealText(
+                            text = statusTitle,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = iconTint,
+                            durationMs = 220L,
+                            animateOnMount = false
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (runtime.connected) {
                                 Text("Сессия", fontSize = 12.sp, color = p.muted)
@@ -974,23 +989,6 @@ private fun HomeScreen(
                             }
                         }
                     }
-
-                    Surface(
-                        shape = RoundedCornerShape(RiftRadius.Pill),
-                        color = if (runtime.connected) p.ok.copy(alpha = if (p.isDark) 0.14f else 0.10f) else p.panel
-                    ) {
-                        Text(
-                            text = when {
-                                isTransitioning -> "…"
-                                runtime.connected -> "Отключить"
-                                else -> "Подключить"
-                            },
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (runtime.connected) p.ok else p.secondary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
                 }
             }
 
@@ -1007,6 +1005,7 @@ private fun HomeScreen(
                     icon = Icons.Outlined.ArrowDownward,
                     value = formatSpeed(runtime.downMbps, state.speedUnit),
                     sub = if (runtime.connected) formatBytes(runtime.downBytes) else "Нет сессии",
+                    animateSub = runtime.connected,
                     modifier = Modifier.weight(1f)
                 )
                 MetricCard(
@@ -1015,6 +1014,7 @@ private fun HomeScreen(
                     icon = Icons.Outlined.ArrowUpward,
                     value = formatSpeed(runtime.upMbps, state.speedUnit),
                     sub = if (runtime.connected) formatBytes(runtime.upBytes) else "Нет сессии",
+                    animateSub = runtime.connected,
                     modifier = Modifier.weight(1f)
                 )
                 MetricCard(
@@ -1071,7 +1071,8 @@ private fun MetricCard(
     sub: String,
     modifier: Modifier = Modifier,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    valueColor: Color = p.ink
+    valueColor: Color = p.ink,
+    animateSub: Boolean = false
 ) {
     Surface(
         modifier = modifier,
@@ -1092,7 +1093,16 @@ private fun MetricCard(
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold
             )
-            Text(sub, fontSize = 10.5.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (animateSub) {
+                RiftAnimatedNumberText(
+                    text = sub,
+                    color = p.muted,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            } else {
+                Text(sub, fontSize = 10.5.sp, color = p.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -1240,13 +1250,15 @@ private fun ServersScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Soft flat Rift accent button (no blinding solid white block)
+            // Restrained Rift primary action button (graphite in light, matte elevated in dark — no loud blue)
+            val addBg = if (p.isDark) Color(0xFF1F2735) else Color(0xFF111318)
+            val addBorder = if (p.isDark) p.lineStrong else Color(0xFF111318)
             Surface(
                 onClick = { showAddServer = true },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(RiftRadius.Control),
-                color = p.accent,
-                border = BorderStroke(1.dp, p.accent)
+                color = addBg,
+                border = BorderStroke(1.dp, addBorder)
             ) {
                 Box(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
@@ -1577,12 +1589,16 @@ private fun ServerRow(
         animationSpec = tween(if (reducedMotion) 0 else 100),
         label = "server_row_scale"
     )
+    var menuOpen by remember(profile.id) { mutableStateOf(false) }
     val rawAddr = "${profile.server}:${profile.serverPort}"
-    val isRawName = profile.name.equals(rawAddr, ignoreCase = true) ||
-        profile.name.equals(profile.server, ignoreCase = true)
+    val cleanTitle = stripLeadingFlag(profile.name).ifBlank { profile.name }
+    val nodeCode = resolveNodeCountryCode(profile.name, geo?.countryCode)
+    val isRawName = cleanTitle.equals(rawAddr, ignoreCase = true) ||
+        cleanTitle.equals(profile.server, ignoreCase = true)
     val subtitleText = if (isRawName) {
         buildList {
-            if (!geo?.country.isNullOrBlank()) add(geo!!.country)
+            val c = shortCountryName(geo?.country ?: "")
+            if (c.isNotBlank()) add(c)
             if (!geo?.city.isNullOrBlank() && geo!!.city != geo.country) add(geo.city)
         }.joinToString(", ").ifBlank { "Порт ${profile.serverPort}" }
     } else {
@@ -1595,17 +1611,17 @@ private fun ServerRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            if (geo != null && geo.countryCode.length == 2) {
+            if (nodeCode.length == 2) {
                 Surface(
                     shape = RoundedCornerShape(RiftRadius.Xs),
-                    color = if (selected) p.accent.copy(alpha = 0.16f) else p.panel,
+                    color = if (selected) p.navActiveBg else p.panel,
                     border = BorderStroke(1.dp, if (selected) p.navActiveBorder else p.line)
                 ) {
                     Text(
-                        text = geo.countryCode.uppercase(),
+                        text = nodeCode,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) p.accent else p.secondary,
+                        color = if (selected) p.navActiveInk else p.secondary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                         maxLines = 1,
                         softWrap = false
@@ -1614,7 +1630,7 @@ private fun ServerRow(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = profile.name,
+                    text = cleanTitle,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.5.sp,
                     color = p.ink,
@@ -1622,18 +1638,18 @@ private fun ServerRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(shape = RoundedCornerShape(RiftRadius.Xs), color = p.accent.copy(alpha = 0.12f)) {
+                    Surface(shape = RoundedCornerShape(RiftRadius.Xs), color = p.panel, border = BorderStroke(1.dp, p.lineSubtle)) {
                         Text(
                             profile.shortProto,
                             fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = p.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.secondary,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
                     Text(
                         text = subtitleText,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         color = p.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1641,11 +1657,31 @@ private fun ServerRow(
                 }
             }
             RiftPingBadge(ping = ping, p = p, onClick = onPing)
-            IconButton(onClick = onRename, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Outlined.Edit, "Переименовать", Modifier.size(15.dp), tint = p.muted)
-            }
-            IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
-                Icon(Icons.Outlined.Close, "Удалить", Modifier.size(15.dp), tint = p.err)
+            Box {
+                IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Outlined.MoreVert, "Действия сервера", Modifier.size(17.dp), tint = p.muted)
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    containerColor = p.elevated
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Проверить пинг", fontSize = 13.sp, color = p.ink) },
+                        leadingIcon = { Icon(Icons.Outlined.Bolt, null, Modifier.size(17.dp), tint = p.secondary) },
+                        onClick = { menuOpen = false; onPing() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Переименовать", fontSize = 13.sp, color = p.ink) },
+                        leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp), tint = p.secondary) },
+                        onClick = { menuOpen = false; onRename() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Удалить", fontSize = 13.sp, color = p.err) },
+                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, Modifier.size(17.dp), tint = p.err) },
+                        onClick = { menuOpen = false; onDelete() }
+                    )
+                }
             }
         }
     }
@@ -2878,12 +2914,12 @@ private fun formatSpeed(mbps: Double, unit: String): String {
     return if (unit == "bits") {
         if (mbps <= 0.001) "0 Кбит/с"
         else if (mbps < 1.0) "${(mbps * 1000).toInt()} Кбит/с"
-        else String.format("%.1f Мбит/с", mbps)
+        else String.format(Locale.US, "%.1f Мбит/с", mbps)
     } else {
         val mbytes = mbps / 8.0
         if (mbytes <= 0.0005) "0 КБ/с"
         else if (mbytes < 1.0) "${(mbytes * 1024).toInt()} КБ/с"
-        else String.format("%.1f МБ/с", mbytes)
+        else String.format(Locale.US, "%.1f МБ/с", mbytes)
     }
 }
 
@@ -2897,9 +2933,9 @@ private fun formatDuration(ms: Long): String {
 
 private fun formatBytes(b: Long): String {
     return when {
-        b >= 1024L * 1024 * 1024 -> String.format("%.2f ГБ", b / (1024.0 * 1024 * 1024))
-        b >= 1024L * 1024 -> String.format("%.1f МБ", b / (1024.0 * 1024))
-        b >= 1024L -> String.format("%.0f КБ", b / 1024.0)
+        b >= 1024L * 1024 * 1024 -> String.format(Locale.US, "%.2f ГБ", b / (1024.0 * 1024 * 1024))
+        b >= 1024L * 1024 -> String.format(Locale.US, "%.1f МБ", b / (1024.0 * 1024))
+        b >= 1024L -> String.format(Locale.US, "%.0f КБ", b / 1024.0)
         else -> "$b Б"
     }
 }

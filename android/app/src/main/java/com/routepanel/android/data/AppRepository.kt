@@ -30,7 +30,9 @@ import java.time.Instant
 class AppRepository(private val context: Context) {
 
     companion object {
-        const val PING_TEST_URL = "http://cp.cloudflare.com/generate_204"
+        const val PING_TEST_HOST = "cp.cloudflare.com"
+        const val PING_TEST_PATH = "/generate_204"
+        const val PING_TEST_URL = "http://$PING_TEST_HOST$PING_TEST_PATH"
         const val PING_TIMEOUT_MS = 3500
         @Volatile private var instance: AppRepository? = null
         fun getInstance(context: Context): AppRepository {
@@ -356,13 +358,17 @@ class AppRepository(private val context: Context) {
             _pings.value = _pings.value + (profile.id to "…")
             val mode = _state.value.pingMode
             val vpnConnected = com.routepanel.android.vpn.RoutePanelVpnService.runtime.value.connected
-            val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard")
+            val isActive = profile.id == _state.value.activeProfileId
+            val isUdpProto = profile.type.lowercase() in setOf("hysteria2", "hysteria", "wireguard", "tuic")
 
             val result = runCatching {
-                // Mode "urltest" (default when connected) or UDP protocols while connected:
-                // Uses sing-box Clash API with plain HTTP 204 (no inner TLS handshake RTT inflation)
-                // and runs outside TUN (app package is excluded), avoiding double-tunneling.
-                if (vpnConnected && (mode != "tcp" || isUdpProto)) {
+                // Mode "urltest" (warm unified-delay HTTP 204 on active tunnel) or UDP-only protocols while connected:
+                // Avoids double-tunneling (app is excluded from TUN) and excludes cold TCP/TLS handshake on active node.
+                if (vpnConnected && (mode == "urltest" || isUdpProto)) {
+                    if (isActive) {
+                        val unifiedMs = com.routepanel.android.vpn.RoutePanelVpnService.measureActiveUnifiedDelay()
+                        if (unifiedMs > 0) return@runCatching "$unifiedMs мс"
+                    }
                     val clashMs = com.routepanel.android.vpn.RoutePanelVpnService.measureProxyDelay("node-${profile.id}")
                     if (clashMs > 0) return@runCatching "$clashMs мс"
                 }
@@ -379,10 +385,10 @@ class AppRepository(private val context: Context) {
                     }
                 }
 
-                // Pure TCP connect RTT (TCPing) to the resolved IP:port (bypasses TUN because app is excluded)
+                // Pure 1-RTT TCP connect (TCPing) to resolved IP:port (bypasses TUN because app is excluded)
                 val start = android.os.SystemClock.elapsedRealtime()
                 Socket().use { sock ->
-                    sock.connect(InetSocketAddress(resolvedAddr, profile.serverPort), 3000)
+                    sock.connect(InetSocketAddress(resolvedAddr, profile.serverPort), PING_TIMEOUT_MS)
                 }
                 val ms = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(1)
                 "$ms мс"
@@ -646,7 +652,7 @@ class AppRepository(private val context: Context) {
                 appIcon = root.optString("appIcon", "dark"),
                 speedUnit = root.optString("speedUnit", "bytes").let { if (it == "bits") "bits" else "bytes" },
                 secureDns = root.optString("secureDns", "auto").ifBlank { "auto" },
-                pingMode = root.optString("pingMode", "urltest").let { if (it == "tcp") "tcp" else "urltest" },
+                pingMode = root.optString("pingMode", "tcp").let { if (it == "urltest") "urltest" else "tcp" },
                 subUpdateHours = root.optInt("subUpdateHours", 0),
                 appFilterMode = root.optString("appFilterMode", "all"),
                 selectedApps = apps,

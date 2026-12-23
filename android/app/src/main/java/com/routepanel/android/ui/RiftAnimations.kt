@@ -45,14 +45,19 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val RIFT_SCRAMBLE_CHARS = charArrayOf('·', ':', '/', '_', '-', '0', '1', 'a', 'c', 'e', 'o', 'x')
+private val RIFT_CIPHER_GLYPHS = charArrayOf('·', ':', '/', '_', '-', '0', '1', 'a', 'c', 'e', 'o', 'x')
+
+private fun easeOutCubic(t: Float): Float {
+    val inv = 1f - t.coerceIn(0f, 1f)
+    return 1f - inv * inv * inv
+}
 
 /**
- * Lightweight decode/scramble text reveal (~180-220 ms), synced with desktop Rift
- * and respecting system Animator duration scale.
+ * Cipher/scramble text reveal modeled after windows/ui/effects.js (180–260 ms, easeOutCubic),
+ * respecting system Animator duration scale and avoiding allocations when idle.
  */
 @Composable
-fun RiftScrambleText(
+fun CipherRevealText(
     text: String,
     color: Color,
     fontSize: TextUnit,
@@ -60,20 +65,22 @@ fun RiftScrambleText(
     fontWeight: FontWeight = FontWeight.Normal,
     fontFamily: FontFamily? = null,
     tabularNums: Boolean = false,
-    durationMs: Long = 200L,
+    durationMs: Long = 220L,
+    animateOnMount: Boolean = true,
     maxLines: Int = 1
 ) {
     val context = LocalContext.current
     val inPreview = LocalInspectionMode.current
     var displayed by remember { mutableStateOf(text) }
-    var initialized by remember { mutableStateOf(false) }
+    var lastTarget by remember { mutableStateOf(if (animateOnMount) "" else text) }
 
     LaunchedEffect(text) {
-        if (!initialized || inPreview || text.isEmpty()) {
-            initialized = true
+        if (inPreview || text.isEmpty() || text == lastTarget) {
+            lastTarget = text
             displayed = text
             return@LaunchedEffect
         }
+        lastTarget = text
         val scale = RiftGlobeConfig.animatorDurationScale(context)
         val dur = RiftGlobeConfig.scaledDuration(durationMs, scale)
         if (dur <= 0L) {
@@ -87,23 +94,24 @@ fun RiftScrambleText(
             withFrameNanos { frameNanos ->
                 if (startNanos == 0L) startNanos = frameNanos
                 val elapsedMs = (frameNanos - startNanos) / 1_000_000L
-                val p = (elapsedMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                if (p >= 1f) {
+                val rawP = (elapsedMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                val p = easeOutCubic(rawP)
+                if (rawP >= 1f) {
                     displayed = text
                     done = true
                 } else {
                     val sb = StringBuilder(len)
-                    val tick = (elapsedMs / 28L).toInt()
+                    val tick = (elapsedMs / 24L).toInt()
                     for (i in 0 until len) {
                         val ch = text[i]
                         if (!ch.isLetterOrDigit()) {
                             sb.append(ch)
                         } else {
-                            val thresh = ((i.toFloat() / len.coerceAtLeast(1)) * 0.72f + 0.14f)
+                            val thresh = ((i.toFloat() / len.coerceAtLeast(1)) * 0.78f + 0.10f)
                             if (p >= thresh) {
                                 sb.append(ch)
                             } else {
-                                sb.append(RIFT_SCRAMBLE_CHARS[(tick + i * 5) % RIFT_SCRAMBLE_CHARS.size])
+                                sb.append(RIFT_CIPHER_GLYPHS[(tick + i * 5) % RIFT_CIPHER_GLYPHS.size])
                             }
                         }
                     }
@@ -126,6 +134,102 @@ fun RiftScrambleText(
         style = if (tabularNums) LocalTextStyle.current.copy(fontFeatureSettings = "tnum") else LocalTextStyle.current,
         modifier = modifier
     )
+}
+
+@Composable
+fun RiftScrambleText(
+    text: String,
+    color: Color,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight = FontWeight.Normal,
+    fontFamily: FontFamily? = null,
+    tabularNums: Boolean = false,
+    durationMs: Long = 220L,
+    maxLines: Int = 1
+) = CipherRevealText(
+    text = text,
+    color = color,
+    fontSize = fontSize,
+    modifier = modifier,
+    fontWeight = fontWeight,
+    fontFamily = fontFamily,
+    tabularNums = tabularNums,
+    durationMs = durationMs,
+    maxLines = maxLines
+)
+
+/**
+ * Shortens verbose official country names to clean human-readable labels for compact mobile pills.
+ */
+fun shortCountryName(raw: String): String {
+    val s = raw.trim()
+    if (s.isEmpty()) return ""
+    return when (s.lowercase()) {
+        "российская федерация", "russian federation" -> "Россия"
+        "соединённые штаты америки", "соединенные штаты америки", "соединённые штаты",
+        "соединенные штаты", "united states of america", "united states" -> "США"
+        "соединённое королевство", "соединенное королевство", "united kingdom",
+        "великобритания и северная ирландия" -> "Великобритания"
+        "федеративная республика германия", "germany" -> "Германия"
+        "республика корея", "южная корея", "south korea", "korea, republic of" -> "Южная Корея"
+        "объединённые арабские эмираты", "объединенные арабские эмираты", "united arab emirates" -> "ОАЭ"
+        "чешская республика", "czech republic" -> "Чехия"
+        "королевство нидерландов", "netherlands" -> "Нидерланды"
+        else -> s
+    }
+}
+
+/**
+ * Extracts a 2-letter ISO country code from a regional indicator flag emoji in [text], or returns "".
+ */
+fun extractFlagCountryCode(text: String): String {
+    var i = 0
+    while (i < text.length) {
+        val cp1 = text.codePointAt(i)
+        val n1 = Character.charCount(cp1)
+        if (cp1 in 0x1F1E6..0x1F1FF && i + n1 < text.length) {
+            val cp2 = text.codePointAt(i + n1)
+            if (cp2 in 0x1F1E6..0x1F1FF) {
+                val c1 = ('A'.code + (cp1 - 0x1F1E6)).toChar()
+                val c2 = ('A'.code + (cp2 - 0x1F1E6)).toChar()
+                return "$c1$c2"
+            }
+        }
+        i += n1
+    }
+    return ""
+}
+
+/**
+ * Removes leading regional indicator flag emoji (and following whitespace) so a server row
+ * never displays both a flag emoji and a separate country code badge.
+ */
+fun stripLeadingFlag(name: String): String {
+    val trimmed = name.trimStart()
+    if (trimmed.isEmpty()) return trimmed
+    val cp1 = trimmed.codePointAt(0)
+    val n1 = Character.charCount(cp1)
+    if (cp1 in 0x1F1E6..0x1F1FF && n1 < trimmed.length) {
+        val cp2 = trimmed.codePointAt(n1)
+        if (cp2 in 0x1F1E6..0x1F1FF) {
+            val n2 = Character.charCount(cp2)
+            return trimmed.substring(n1 + n2).trimStart(' ', '-', '·', '|')
+        }
+    }
+    return trimmed
+}
+
+/**
+ * Single priority source for a node's 2-letter country code:
+ * 1) Flag emoji embedded in the server/subscription name (matches what the user reads);
+ * 2) GeoIP countryCode fallback.
+ */
+fun resolveNodeCountryCode(profileName: String, geoCountryCode: String?): String {
+    val fromFlag = extractFlagCountryCode(profileName)
+    if (fromFlag.length == 2) return fromFlag
+    val fromGeo = geoCountryCode?.trim()?.uppercase().orEmpty()
+    return if (fromGeo.length == 2) fromGeo else ""
 }
 
 /**

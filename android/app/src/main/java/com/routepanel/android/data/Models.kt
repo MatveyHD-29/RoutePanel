@@ -77,7 +77,7 @@ data class AppState(
     val appIcon: String = "dark", // "dark" | "light" | "blue" | "metal"
     val speedUnit: String = "bytes", // "bytes" | "bits"
     val secureDns: String = "auto", // "auto" | "cloudflare-doh" | "google-doh" | "quad9-doh" | "adguard-doh" | "cloudflare-dot" | "google-dot" | "udp"
-    val pingMode: String = "urltest", // "urltest" (HTTP 204) | "tcp" (TCPing)
+    val pingMode: String = "tcp", // "tcp" (1-RTT TCPing, default) | "urltest" (warm HTTP 204 unified-delay)
     val subUpdateHours: Int = 0,
     val appFilterMode: String = "all", // "all" | "bypass" | "only"
     val selectedApps: List<String> = emptyList(),
