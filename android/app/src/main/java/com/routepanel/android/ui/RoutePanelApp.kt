@@ -233,15 +233,15 @@ fun RoutePanelApp(
         val phoneNavItems = listOf(
             Triple("Главная", "Главная", 0),
             Triple("Серверы", "Серверы", 1),
-            Triple("Правила", "Правила", 2),
-            Triple("Логи", "Логи", 3),
+            Triple("Маршруты", "Маршрутизация", 2),
+            Triple("Логи", "Логи и домены", 3),
             Triple("Настройки", "Настройки", 4)
         )
         val wideNavItems = listOf(
             Triple("Главная", "Главная", 0),
             Triple("Серверы", "Серверы", 1),
-            Triple("Правила", "Правила", 2),
-            Triple("Логи", "Логи", 3),
+            Triple("Маршруты", "Маршрутизация", 2),
+            Triple("Логи", "Логи и домены", 3),
             Triple("Конфиг", "Конфигурация", 5),
             Triple("Настройки", "Настройки", 4)
         )
@@ -254,64 +254,51 @@ fun RoutePanelApp(
             val activeTitle = when (tab) {
                 0 -> "Главная"
                 1 -> "Серверы"
-                2 -> if (routingSubTab == 2) "Конфигурация" else "Правила"
+                2 -> if (routingSubTab == 2) "Конфигурация" else "Маршрутизация"
                 3 -> "Логи и домены"
                 5 -> "Конфигурация"
                 else -> "Настройки"
             }
             Column(Modifier.fillMaxSize()) {
-                // Flat matte Rift top header bar (1dp bottom divider) with smooth animated title
+                // Compact mobile Rift header (1:1 with mockup: 24dp R mark + CipherRevealText title, no clutter)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(p.page)
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        RoutePanelLogo(style = state.appIcon, size = 28.dp)
-                        AnimatedContent(
-                            targetState = activeTitle,
-                            transitionSpec = {
-                                val d = if (reducedRoot) 0 else 170
-                                (fadeIn(tween(d)) + slideInVertically(tween(d)) { it / 3 }) togetherWith
-                                    (fadeOut(tween(d / 2)) + slideOutVertically(tween(d)) { -it / 3 })
-                            },
-                            label = "rift_header_title"
-                        ) { title ->
-                            Text(
-                                text = title,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
-                                color = p.ink,
-                                letterSpacing = (-0.3).sp
-                            )
-                        }
+                        RoutePanelLogo(style = state.appIcon, size = 26.dp)
+                        CipherRevealText(
+                            text = activeTitle,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = p.ink,
+                            durationMs = 220L,
+                            animateOnMount = false
+                        )
                     }
-                    Surface(
-                        onClick = {
-                            repository.update { it.copy(theme = if (p.isDark) "light" else "dark") }
-                        },
-                        shape = RoundedCornerShape(RiftRadius.Control),
-                        color = p.card,
-                        border = BorderStroke(1.dp, p.line)
-                    ) {
-                        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (p.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                                contentDescription = "Переключить тему",
-                                modifier = Modifier.size(18.dp),
-                                tint = p.secondary
-                            )
+                    if (isWide) {
+                        Surface(
+                            onClick = {
+                                repository.update { it.copy(theme = if (p.isDark) "light" else "dark") }
+                            },
+                            shape = RoundedCornerShape(RiftRadius.Control),
+                            color = p.card,
+                            border = BorderStroke(1.dp, p.line)
+                        ) {
+                            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                                RiftSunIcon(tint = p.secondary, size = 18.dp)
+                            }
                         }
                     }
                 }
-                HorizontalDivider(color = p.lineSubtle, thickness = 1.dp)
 
                 // Main content + optional left vertical rail on wide screens
                 Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -452,7 +439,7 @@ fun RoutePanelApp(
                     }
                 }
 
-                // Clean 5-tab flat matte bottom bar (top indicator bar + soft icon pill, zero heavy box borders)
+                // Exact mobile Rift Bottom Tab Navigation Bar (1:1 with AI Studio mockup)
                 if (!isWide) {
                     HorizontalDivider(color = p.lineSubtle, thickness = 1.dp)
                     Row(
@@ -460,8 +447,8 @@ fun RoutePanelApp(
                             .fillMaxWidth()
                             .background(p.page)
                             .navigationBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
+                            .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         phoneNavItems.forEach { (label, _, idx) ->
@@ -471,14 +458,23 @@ fun RoutePanelApp(
                                 animationSpec = tween(if (reducedRoot) 0 else 150),
                                 label = "nav_tint_$idx"
                             )
-                            val pillBg by animateColorAsState(
+                            val bg by animateColorAsState(
                                 targetValue = if (active) p.navActiveBg else Color.Transparent,
                                 animationSpec = tween(if (reducedRoot) 0 else 150),
                                 label = "nav_bg_$idx"
                             )
+                            val borderColor by animateColorAsState(
+                                targetValue = if (active) p.navActiveBorder else Color.Transparent,
+                                animationSpec = tween(if (reducedRoot) 0 else 150),
+                                label = "nav_border_$idx"
+                            )
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(RiftRadius.Control))
+                                    .background(bg)
+                                    .border(1.dp, borderColor, RoundedCornerShape(RiftRadius.Control))
                                     .clickable(
                                         interactionSource = remember { MutableInteractionSource() },
                                         indication = null,
@@ -489,27 +485,19 @@ fun RoutePanelApp(
                                             }
                                         }
                                     )
-                                    .padding(vertical = 4.dp),
+                                    .padding(horizontal = 2.dp, vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
                             ) {
-                                // Single clean active indicator: soft icon pill (matching desktop Rift rail)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(RiftRadius.Pill))
-                                        .background(pillBg)
-                                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    RiftNavIcon(idx = idx, tint = tint, size = 20.dp)
-                                }
+                                RiftNavIcon(idx = idx, tint = tint, size = 20.dp)
                                 Text(
                                     text = label,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                     color = tint,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -684,22 +672,13 @@ private fun HomeScreen(
         runtime.connected -> p.ok
         else -> p.muted
     }
-    val statusCountry = shortCountryName(
-        if (runtime.connected) {
-            geo?.country?.ifBlank { active?.let { stripLeadingFlag(it.name) } ?: "" } ?: ""
-        } else {
-            homeGeo?.country ?: ""
+    val statusBadgeText = when {
+        isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
+        runtime.connected -> "Туннель активен"
+        else -> {
+            val hc = shortCountryName(homeGeo?.country ?: "")
+            if (hc.isNotBlank()) "Отключено · $hc" else "Отключено"
         }
-    )
-    val statusBadgeText = buildString {
-        append(
-            when {
-                isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
-                runtime.connected -> "Подключено"
-                else -> "Отключено"
-            }
-        )
-        if (statusCountry.isNotBlank()) append(" · ").append(statusCountry)
     }
 
     val stageCard: @Composable (Modifier) -> Unit = { mod ->
@@ -780,84 +759,76 @@ private fun HomeScreen(
                     }
                 }
 
-                // Bottom-left active server selector capsule with crisp country mini-badge
+                // Bottom full-width node capsule (1:1 with AI Studio mockup: DE  Frankfurt VLESS  Франкфурт, Германия · VLESS)
                 val activeNodeCode = remember(active, geo) {
                     if (active == null) "" else resolveNodeCountryCode(active.name, geo?.countryCode)
                 }
-                val activeDisplayTitle = remember(active, geo) {
+                val activeDisplayTitle = remember(active) {
                     if (active == null) "Выберите сервер"
+                    else stripLeadingFlag(active.name).ifBlank { active.name }
+                }
+                val activeMetaText = remember(active, geo) {
+                    if (active == null) ""
                     else {
-                        val cleanName = stripLeadingFlag(active.name)
-                        val rawAddr = "${active.server}:${active.serverPort}"
-                        val cName = shortCountryName(geo?.country ?: "")
-                        if (cleanName.equals(rawAddr, true) && cName.isNotBlank()) {
-                            "$cName · ${active.server}"
-                        } else cleanName.ifBlank { active.name }
+                        val loc = buildList {
+                            if (!geo?.city.isNullOrBlank()) add(geo!!.city)
+                            val c = shortCountryName(geo?.country ?: "")
+                            if (c.isNotBlank() && c != geo?.city) add(c)
+                        }.joinToString(", ")
+                        if (loc.isNotBlank()) "$loc · ${active.shortProto}" else active.shortProto
                     }
                 }
                 Surface(
                     onClick = onOpenServers,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                        .widthIn(max = 290.dp),
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp),
                     shape = RoundedCornerShape(RiftRadius.Pill),
                     color = p.card,
                     border = BorderStroke(1.dp, p.line)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         if (activeNodeCode.length == 2) {
-                            Surface(
-                                shape = RoundedCornerShape(RiftRadius.Xs),
-                                color = p.panel,
-                                border = BorderStroke(1.dp, p.line)
-                            ) {
-                                Text(
-                                    text = activeNodeCode,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = p.ink,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                            Text(
+                                text = activeNodeCode,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.secondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         CipherRevealText(
                             text = activeDisplayTitle,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = p.ink,
                             durationMs = 200L,
-                            modifier = Modifier.weight(1f, fill = false)
+                            animateOnMount = false
                         )
-                        if (active != null) {
-                            Surface(
-                                shape = RoundedCornerShape(RiftRadius.Xs),
-                                color = p.panel
-                            ) {
-                                Text(
-                                    active.shortProto,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = p.secondary,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                        if (activeMetaText.isNotBlank()) {
+                            Text(
+                                text = activeMetaText,
+                                fontSize = 11.sp,
+                                color = p.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = p.muted)
                     }
                 }
             }
         }
     }
 
+    // Bottom 3-slot instrument row (1:1 with AI Studio mobile mockup):
+    // [ ЗАГРУЗКА card (1fr) | 56dp Circular Power Button (64dp slot) | ВЫГРУЗКА card (1fr) ]
     val controlsPanel: @Composable (Modifier) -> Unit = { mod ->
         val powerInteraction = remember { MutableInteractionSource() }
         val powerPressed by powerInteraction.collectIsPressedAsState()
@@ -878,18 +849,12 @@ private fun HomeScreen(
         val iconTint by animateColorAsState(
             targetValue = when {
                 isTransitioning -> p.warn
-                isConnectedVisual -> p.ok
+                isConnectedVisual -> if (p.isDark) Color(0xFF4ADE80) else p.ok
                 else -> p.ink
             },
             animationSpec = tween(if (reducedMotion) 0 else 200),
             label = "rift_power_icon_tint"
         )
-        val statusTitle = when {
-            isTransitioning -> if (runtime.connected) "Отключение…" else "Подключение…"
-            runtime.connected -> "Подключено"
-            else -> "Отключено"
-        }
-        val sess = if (runtime.connected && runtime.startedAtMs > 0) formatDuration(nowMs - runtime.startedAtMs) else "00:00:00"
         val triggerToggle = {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             if (!reducedMotion) {
@@ -901,145 +866,128 @@ private fun HomeScreen(
             }
             onToggleConnect()
         }
+        val (downNum, downUnit) = formatSpeedParts(runtime.downMbps, state.speedUnit)
+        val (upNum, upUnit) = formatSpeedParts(runtime.upMbps, state.speedUnit)
 
-        Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Single cohesive Rift Power Card (no redundant extra button)
+        Row(
+            modifier = mod.height(68.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left: ЗАГРУЗКА
             Surface(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 shape = RoundedCornerShape(RiftRadius.Card),
                 color = p.card,
-                border = BorderStroke(1.dp, p.line),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        scaleX = powerScale
-                        scaleY = powerScale
-                    }
-                    .clip(RoundedCornerShape(RiftRadius.Card))
-                    .clickable(
-                        interactionSource = powerInteraction,
-                        indication = null,
-                        onClick = triggerToggle
-                    )
+                border = BorderStroke(1.dp, p.line)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
                 ) {
-                    // Clean Rift status-ring power indicator (no floating dot, no solid fill)
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .drawBehind {
-                                val baseR = size.minDimension * 0.5f
-                                if (isTransitioning && !reducedMotion) {
-                                    val expand = pulsePhase * 10.dp.toPx()
-                                    val pulseAlpha = (1f - pulsePhase) * 0.65f
-                                    drawCircle(
-                                        color = p.warn.copy(alpha = pulseAlpha),
-                                        radius = baseR + expand,
-                                        center = center,
-                                        style = Stroke(width = 2.dp.toPx())
-                                    )
-                                }
-                            }
-                            .clip(CircleShape)
-                            .background(p.stage)
-                            .border(
-                                width = if (isTransitioning || isConnectedVisual) 2.2.dp else 1.5.dp,
-                                color = ringColor,
-                                shape = CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
+                    Text(
+                        "ЗАГРУЗКА",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.45.sp,
+                        color = p.muted,
+                        maxLines = 1
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            Icons.Outlined.PowerSettingsNew,
-                            contentDescription = "Питание",
-                            modifier = Modifier.size(24.dp),
-                            tint = iconTint
+                        Text("↓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.ok)
+                        RiftAnimatedNumberText(
+                            text = downNum,
+                            color = p.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        CipherRevealText(
-                            text = statusTitle,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = iconTint,
-                            durationMs = 220L,
-                            animateOnMount = false
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (runtime.connected) {
-                                Text("Сессия", fontSize = 12.sp, color = p.muted)
-                                RiftAnimatedNumberText(
-                                    text = sess,
-                                    color = p.secondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            } else {
-                                Text(
-                                    text = "Нажмите для подключения",
-                                    fontSize = 12.sp,
-                                    color = p.muted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    Text(downUnit, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = p.muted, maxLines = 1)
                 }
             }
 
-            // 3-column Rift metrics row with monochrome icons & smooth tabular-num ticker
-            val pingVal = if (runtime.connected && activePingText.isNotBlank()) activePingText else "—"
-            val (pingFg, _) = riftPingColors(pingVal, p)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Center: Standalone 56dp Circular Power Button (exact .power-toggle)
+            Box(
+                modifier = Modifier.width(64.dp).fillMaxHeight(),
+                contentAlignment = Alignment.Center
             ) {
-                MetricCard(
-                    p = p,
-                    title = "ЗАГРУЗКА",
-                    icon = Icons.Outlined.ArrowDownward,
-                    value = formatSpeed(runtime.downMbps, state.speedUnit),
-                    sub = if (runtime.connected) formatBytes(runtime.downBytes) else "Нет сессии",
-                    animateSub = runtime.connected,
-                    modifier = Modifier.weight(1f)
-                )
-                MetricCard(
-                    p = p,
-                    title = "ОТДАЧА",
-                    icon = Icons.Outlined.ArrowUpward,
-                    value = formatSpeed(runtime.upMbps, state.speedUnit),
-                    sub = if (runtime.connected) formatBytes(runtime.upBytes) else "Нет сессии",
-                    animateSub = runtime.connected,
-                    modifier = Modifier.weight(1f)
-                )
-                MetricCard(
-                    p = p,
-                    title = "ЗАДЕРЖКА",
-                    icon = Icons.Outlined.Bolt,
-                    value = pingVal,
-                    valueColor = if (runtime.connected && activePingText.isNotBlank()) pingFg else p.ink,
-                    sub = if (runtime.connected) "Активный узел" else "Ожидание",
-                    modifier = Modifier.weight(1f)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .graphicsLayer { scaleX = powerScale; scaleY = powerScale }
+                        .drawBehind {
+                            val baseR = size.minDimension * 0.5f
+                            if (isTransitioning && !reducedMotion) {
+                                val expand = pulsePhase * 10.dp.toPx()
+                                val pulseAlpha = (1f - pulsePhase) * 0.65f
+                                drawCircle(
+                                    color = p.warn.copy(alpha = pulseAlpha),
+                                    radius = baseR + expand,
+                                    center = center,
+                                    style = Stroke(width = 2.dp.toPx())
+                                )
+                            } else if (isConnectedVisual) {
+                                drawCircle(
+                                    color = p.ok.copy(alpha = 0.18f),
+                                    radius = baseR - 3.dp.toPx(),
+                                    center = center,
+                                    style = Stroke(width = 3.dp.toPx())
+                                )
+                            }
+                        }
+                        .clip(CircleShape)
+                        .background(p.card)
+                        .border(2.dp, ringColor, CircleShape)
+                        .clickable(
+                            interactionSource = powerInteraction,
+                            indication = null,
+                            onClick = triggerToggle
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    RiftPowerIcon(tint = iconTint, size = 22.dp)
+                }
             }
 
-            // Flat matte 2-mode segmented control with monochrome icons & sliding indicator
-            RiftSegmentedControl(
-                p = p,
-                options = listOf("rules" to "По правилам", "proxy" to "Всё через VPN"),
-                selectedKey = if (state.mode == "proxy") "proxy" else "rules",
-                onSelect = onSelectMode,
-                modifier = Modifier.fillMaxWidth(),
-                icons = mapOf(
-                    "rules" to Icons.AutoMirrored.Outlined.AltRoute,
-                    "proxy" to Icons.Outlined.Public
-                )
-            )
+            // Right: ВЫГРУЗКА
+            Surface(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                shape = RoundedCornerShape(RiftRadius.Card),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                ) {
+                    Text(
+                        "ВЫГРУЗКА",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.45.sp,
+                        color = p.muted,
+                        maxLines = 1
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("↑", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.accent)
+                        RiftAnimatedNumberText(
+                            text = upNum,
+                            color = p.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(upUnit, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = p.muted, maxLines = 1)
+                }
+            }
         }
     }
 
@@ -1054,10 +1002,10 @@ private fun HomeScreen(
         }
     } else {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            stageCard(Modifier.weight(1f).fillMaxWidth().heightIn(min = 240.dp))
+            stageCard(Modifier.weight(1f).fillMaxWidth().heightIn(min = 280.dp))
             controlsPanel(Modifier.fillMaxWidth())
         }
     }
@@ -2181,61 +2129,138 @@ private fun LogsScreen(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
             )
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 10.dp)
-            ) {
-                if (visibleDomains.isEmpty()) {
-                    item {
-                        Text(
-                            if (rawDomains.isEmpty()) {
-                                if (!runtime.connected) "Подключите VPN и включите запись, чтобы отслеживать домены."
-                                else if (!runtime.recordingDomains) "Запись доменов выключена по умолчанию. Нажмите «Старт», когда нужно отследить домены."
-                                else "Запись активна — откройте нужный сайт, и домены появятся здесь."
-                            }
-                            else if (hideAdded) "Все записанные домены уже добавлены в группы."
-                            else "Ничего не найдено по запросу «$search».",
-                            color = p.muted,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 16.dp)
-                        )
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    contentPadding = PaddingValues(bottom = 72.dp)
+                ) {
+                    if (visibleDomains.isEmpty()) {
+                        item {
+                            Text(
+                                if (rawDomains.isEmpty()) {
+                                    if (!runtime.connected) "Подключите VPN и включите запись, чтобы отслеживать домены."
+                                    else if (!runtime.recordingDomains) "Запись доменов выключена по умолчанию. Нажмите «Старт» внизу."
+                                    else "Запись активна — откройте нужный сайт, и домены появятся здесь."
+                                }
+                                else if (hideAdded) "Все записанные домены уже добавлены в группы."
+                                else "Ничего не найдено по запросу «$search».",
+                                color = p.muted,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 16.dp)
+                            )
+                        }
                     }
-                }
-                items(visibleDomains, key = { it.baseDomain }) { g ->
-                    val checked = g.baseDomain in selected
-                    val existingGroup = findExistingGroup(g.baseDomain)
-                    val toggleSelect = {
-                        if (!paused) { frozen = runtime.recordedDomains; paused = true }
-                        selected = if (checked) selected - g.baseDomain else selected + g.baseDomain
-                    }
-                    Surface(
-                        onClick = toggleSelect,
-                        shape = RoundedCornerShape(RiftRadius.Card),
-                        color = if (checked) p.navActiveBg else p.card,
-                        border = BorderStroke(1.dp, if (checked) p.navActiveBorder else p.line)
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    items(visibleDomains, key = { it.baseDomain }) { g ->
+                        val checked = g.baseDomain in selected
+                        val existingGroup = findExistingGroup(g.baseDomain)
+                        var expandedSubs by remember(g.baseDomain) { mutableStateOf(false) }
+                        val isCovered = existingGroup != null
+                        val cardBg = when {
+                            checked -> p.navActiveBg
+                            isCovered -> p.ok.copy(alpha = if (p.isDark) 0.06f else 0.045f)
+                            else -> p.stage
+                        }
+                        val cardBorder = when {
+                            checked -> p.navActiveBorder
+                            isCovered -> p.ok.copy(alpha = if (p.isDark) 0.28f else 0.30f)
+                            else -> p.line
+                        }
+                        val toggleSelect = {
+                            if (!paused) { frozen = runtime.recordedDomains; paused = true }
+                            selected = if (checked) selected - g.baseDomain else selected + g.baseDomain
+                        }
+                        Surface(
+                            onClick = toggleSelect,
+                            shape = RoundedCornerShape(RiftRadius.Card),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder)
                         ) {
-                            Checkbox(checked = checked, onCheckedChange = { toggleSelect() })
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(g.baseDomain, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${g.lastRoute} · ${g.hits}", fontSize = 11.sp, color = p.muted)
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    // Clean 18dp Rift checkbox
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(RoundedCornerShape(RiftRadius.Xs))
+                                            .background(if (checked) p.accent else p.input)
+                                            .border(1.dp, if (checked) p.accent else p.lineStrong, RoundedCornerShape(RiftRadius.Xs)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (checked) {
+                                            Icon(Icons.Outlined.Check, null, Modifier.size(13.dp), tint = Color.White)
+                                        }
+                                    }
+                                    Text(
+                                        text = "*.${g.baseDomain}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.5.sp,
+                                        color = p.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     if (existingGroup != null) {
                                         Surface(
-                                            shape = RoundedCornerShape(20.dp),
-                                            color = p.accent.copy(alpha = 0.14f)
+                                            shape = RoundedCornerShape(RiftRadius.Pill),
+                                            color = p.ok.copy(alpha = 0.14f)
                                         ) {
                                             Text(
-                                                "В группе: $existingGroup",
-                                                fontSize = 10.sp,
+                                                "✓ $existingGroup",
+                                                fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = p.accent,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                color = p.ok,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "${g.lastRoute} · ${g.hits} зап.",
+                                        fontSize = 11.5.sp,
+                                        color = p.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (g.hosts.isNotEmpty()) {
+                                        Surface(
+                                            onClick = { expandedSubs = !expandedSubs },
+                                            shape = RoundedCornerShape(RiftRadius.Control),
+                                            color = p.card,
+                                            border = BorderStroke(1.dp, p.lineStrong)
+                                        ) {
+                                            Text(
+                                                text = "${if (expandedSubs) "▾" else "▸"} ${g.hosts.size} адр.",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = p.ink,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (expandedSubs && g.hosts.isNotEmpty()) {
+                                    Column(Modifier.padding(start = 24.dp, top = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        g.hosts.take(12).forEach { h ->
+                                            Text(
+                                                "${h.host} (${h.hits})",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.sp,
+                                                color = p.secondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -2244,74 +2269,93 @@ private fun LogsScreen(
                         }
                     }
                 }
-            }
 
-            // Thumb-friendly bottom action bar (strictly above floating BottomBar)
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(bottom = LocalBottomBarPadding.current + 12.dp),
-                shape = RoundedCornerShape(18.dp),
-                color = p.panel,
-                border = BorderStroke(1.dp, p.lineStrong),
-                shadowElevation = 4.dp
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Floating bottom dock capsule (1:1 with AI Studio screenshot 4: [ ⏸ Пауза / ▶ Старт | 🗑 ] or [+ В группу])
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                    shape = RoundedCornerShape(RiftRadius.Pill),
+                    color = p.elevated,
+                    border = BorderStroke(1.dp, p.lineStrong),
+                    shadowElevation = 10.dp
                 ) {
-                    if (selected.isNotEmpty()) {
-                        PillBtn(p, "Сбросить", primary = false) {
-                            selected = emptySet()
-                        }
-                        PillBtn(
-                            p = p,
-                            text = "+ В группу (${selected.size})",
-                            primary = true,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            showAddToGroup = true
-                        }
-                    } else {
-                        PillBtn(
-                            p = p,
-                            text = if (runtime.recordingDomains) "Стоп" else "Старт",
-                            primary = !runtime.recordingDomains,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (!runtime.connected) {
-                                onNotify("Сначала подключите VPN")
-                            } else {
-                                val next = !runtime.recordingDomains
-                                paused = false
-                                frozen = emptyList()
-                                RoutePanelVpnService.setDomainRecording(context, next)
-                                onNotify(if (next) "Запись доменов включена" else "Запись доменов остановлена")
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (selected.isNotEmpty()) {
+                            Surface(
+                                onClick = { showAddToGroup = true },
+                                shape = RoundedCornerShape(RiftRadius.Pill),
+                                color = p.navActiveBg,
+                                border = BorderStroke(1.dp, p.navActiveBorder)
+                            ) {
+                                Text(
+                                    "+ В группу (${selected.size})",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.navActiveInk,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
                             }
-                        }
-                        PillBtn(
-                            p = p,
-                            text = "Выбрать все",
-                            primary = false,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            if (visibleDomains.isNotEmpty()) {
-                                if (!paused) { frozen = runtime.recordedDomains; paused = true }
-                                selected = visibleDomains.map { it.baseDomain }.toSet()
+                            Box(Modifier.width(1.dp).height(18.dp).background(p.lineSubtle))
+                            IconButton(onClick = { selected = emptySet() }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Outlined.Close, "Сбросить", tint = p.secondary, modifier = Modifier.size(18.dp))
                             }
-                        }
-                        Surface(
-                            onClick = {
-                                RoutePanelVpnService.clearRecordedDomains(context)
-                                frozen = emptyList()
-                                selected = emptySet()
-                                onNotify("Список доменов очищен")
-                            },
-                            shape = RoundedCornerShape(30.dp),
-                            color = p.page,
-                            border = BorderStroke(1.dp, p.lineStrong)
-                        ) {
-                            Box(Modifier.padding(horizontal = 11.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.DeleteOutline, "Очистить", tint = p.ink, modifier = Modifier.size(18.dp))
+                        } else {
+                            val isActiveRec = runtime.recordingDomains && !paused
+                            Surface(
+                                onClick = {
+                                    if (!runtime.connected) {
+                                        onNotify("Сначала подключите VPN")
+                                    } else if (!runtime.recordingDomains) {
+                                        paused = false
+                                        frozen = emptyList()
+                                        RoutePanelVpnService.setDomainRecording(context, true)
+                                        onNotify("Запись доменов включена")
+                                    } else {
+                                        if (!paused) {
+                                            frozen = runtime.recordedDomains
+                                            paused = true
+                                        } else {
+                                            paused = false
+                                            frozen = emptyList()
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(RiftRadius.Pill),
+                                color = if (paused) p.warn.copy(alpha = 0.16f) else Color.Transparent
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            !runtime.recordingDomains -> "▶  Старт"
+                                            paused -> "▶  Продолжить"
+                                            else -> "⏸  Пауза"
+                                        },
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (paused) p.warn else p.ink
+                                    )
+                                }
+                            }
+                            Box(Modifier.width(1.dp).height(18.dp).background(p.lineSubtle))
+                            IconButton(
+                                onClick = {
+                                    RoutePanelVpnService.clearRecordedDomains(context)
+                                    frozen = emptyList()
+                                    selected = emptySet()
+                                    onNotify("Список доменов очищен")
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Outlined.DeleteOutline, "Очистить", tint = p.secondary, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -2401,321 +2445,238 @@ private fun SettingsScreen(
     var showRawConf by remember { mutableStateOf(false) }
     var updating by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(-1) }
-    var settingsTab by rememberSaveable { mutableStateOf("all") }
+    val reducedMotion = RiftGlobeConfig.isReducedMotion(context)
+    var openSection by rememberSaveable { mutableStateOf("") }
 
-    val showApp = settingsTab == "all" || settingsTab == "app"
-    val showNet = settingsTab == "all" || settingsTab == "net"
-    val showSys = settingsTab == "all" || settingsTab == "sys"
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = LocalTopBarPadding.current + 12.dp, bottom = LocalBottomBarPadding.current + 16.dp)
+    @Composable
+    fun AccordionCard(
+        key: String,
+        title: String,
+        subtitle: String,
+        icon: @Composable (Color) -> Unit,
+        content: @Composable ColumnScope.() -> Unit
     ) {
-        // Settings section tabs synced with desktop Rift ("Все", "Приложение", "Сеть и TUN", "Система")
-        item {
-            Surface(
-                shape = RoundedCornerShape(RiftRadius.Control),
-                color = p.panel,
-                border = BorderStroke(1.dp, p.line)
-            ) {
+        val isOpen = openSection == key
+        val chevronRot by animateFloatAsState(
+            targetValue = if (isOpen) 180f else 0f,
+            animationSpec = tween(if (reducedMotion) 0 else 180),
+            label = "acc_chev_$key"
+        )
+        Surface(
+            shape = RoundedCornerShape(RiftRadius.Panel),
+            color = p.card,
+            border = BorderStroke(1.dp, p.line),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .clickable { openSection = if (isOpen) "" else key }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    listOf(
-                        "all" to "Все",
-                        "app" to "Приложение",
-                        "net" to "Сеть и TUN",
-                        "sys" to "Система"
-                    ).forEach { (key, label) ->
-                        val active = settingsTab == key
-                        Surface(
-                            onClick = { settingsTab = key },
-                            shape = RoundedCornerShape(RiftRadius.Small),
-                            color = if (active) p.card else Color.Transparent,
-                            border = if (active) BorderStroke(1.dp, p.lineStrong) else null
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) p.ink else p.muted,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(RiftRadius.Small))
+                            .background(if (isOpen) p.navActiveBg else p.panel),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        icon(if (isOpen) p.navActiveInk else p.secondary)
                     }
-                }
-            }
-        }
-
-        if (showApp) {
-            item {
-                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("Приложение и внешний вид", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-
-                        // Speed unit toggle ("Байты" / "Биты") synced with HomeScreen
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Единицы скорости", fontSize = 13.5.sp, color = p.ink)
-                            Surface(
-                                shape = RoundedCornerShape(RiftRadius.Control),
-                                color = p.panel,
-                                border = BorderStroke(1.dp, p.line)
-                            ) {
-                                Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    listOf("bytes" to "Байты", "bits" to "Биты").forEach { (unitKey, unitLabel) ->
-                                        val active = state.speedUnit == unitKey
-                                        Surface(
-                                            onClick = {
-                                                repository.update { it.copy(speedUnit = unitKey) }
-                                            },
-                                            shape = RoundedCornerShape(RiftRadius.Small),
-                                            color = if (active) p.navActiveBg else Color.Transparent,
-                                            border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
-                                        ) {
-                                            Text(
-                                                text = unitLabel,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (active) p.navActiveInk else p.muted,
-                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = p.line)
-
-                        // App icon 4 colored previews (equal-width row, no truncated labels)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Иконка приложения", fontSize = 13.sp, color = p.muted)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                listOf("dark" to "Тёмная", "light" to "Светлая", "blue" to "Синяя", "metal" to "Металл").forEach { (key, label) ->
-                                    val sel = state.appIcon == key
-                                    Surface(
-                                        onClick = {
-                                            repository.update { it.copy(appIcon = key) }
-                                            onChangeLauncherIcon(key)
-                                            onNotify("Иконка изменена: $label")
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(RiftRadius.Card),
-                                        color = if (sel) p.navActiveBg else p.panel,
-                                        border = BorderStroke(if (sel) 1.5.dp else 1.dp, if (sel) p.navActiveBorder else p.line)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            RoutePanelLogo(style = key, size = 34.dp)
-                                            Text(
-                                                text = label,
-                                                fontSize = 11.sp,
-                                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (sel) p.navActiveInk else p.ink,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = p.line)
-
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Тёмная тема", fontSize = 13.5.sp, color = p.ink)
-                            Switch(
-                                checked = p.isDark,
-                                onCheckedChange = { dark -> repository.update { it.copy(theme = if (dark) "dark" else "light") } }
-                            )
-                        }
-
-                        HorizontalDivider(color = p.line)
-
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Автообновление подписок", fontSize = 13.5.sp, color = p.ink)
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(0 to "Выкл", 1 to "1 ч", 3 to "3 ч", 6 to "6 ч", 12 to "12 ч", 24 to "24 ч").forEach { (h, label) ->
-                                    val sel = state.subUpdateHours == h
-                                    Surface(
-                                        onClick = {
-                                            repository.update { it.copy(subUpdateHours = h) }
-                                            onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
-                                        },
-                                        shape = RoundedCornerShape(RiftRadius.Pill),
-                                        color = if (sel) p.controlBg else p.panel,
-                                        border = BorderStroke(1.dp, if (sel) p.controlBg else p.line)
-                                    ) {
-                                        Text(label, fontSize = 12.sp, color = if (sel) p.controlFg else p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
-                                    }
-                                }
-                            }
-                        }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = p.ink, maxLines = 1)
+                        Text(subtitle, fontSize = 11.5.sp, color = p.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    Icon(
+                        Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        tint = if (isOpen) p.ink else p.muted,
+                        modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = chevronRot }
+                    )
                 }
-            }
-        }
-
-        if (showNet) {
-            item {
-                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Защищённый DNS (DoH / DoT)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                        Text(
-                            "Шифрует DNS-запросы напрямую и через VPN без утечек по открытому UDP:53.",
-                            fontSize = 12.sp,
-                            color = p.muted
+                AnimatedVisibility(
+                    visible = isOpen,
+                    enter = expandVertically(tween(if (reducedMotion) 0 else 200)) + fadeIn(tween(if (reducedMotion) 0 else 150)),
+                    exit = shrinkVertically(tween(if (reducedMotion) 0 else 180)) + fadeOut(tween(if (reducedMotion) 0 else 120))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.dp, Color.Transparent)
+                    ) {
+                        HorizontalDivider(color = p.lineSubtle)
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            content = content
                         )
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                "auto" to "Авто (DoH)",
-                                "cloudflare-doh" to "Cloudflare DoH",
-                                "google-doh" to "Google DoH",
-                                "quad9-doh" to "Quad9 DoH",
-                                "adguard-doh" to "AdGuard DoH",
-                                "cloudflare-dot" to "Cloudflare DoT",
-                                "google-dot" to "Google DoT",
-                                "udp" to "UDP (8.8.8.8)"
-                            ).forEach { (key, label) ->
-                                val sel = state.secureDns == key
+                    }
+                }
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = LocalBottomBarPadding.current + 16.dp)
+    ) {
+        // Standalone top Update card (1:1 with AI Studio screenshot 3)
+        item {
+            Surface(
+                shape = RoundedCornerShape(RiftRadius.Panel),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(Modifier.weight(1f).clickable { Updater.openGithub(context) }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Обновление", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = p.ink)
+                        Text(
+                            when {
+                                updating && downloadProgress in 0..100 -> "Скачивание… $downloadProgress%"
+                                updating -> "Проверка…"
+                                availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
+                                else -> "Текущая версия v${Updater.CURRENT_VERSION}"
+                            },
+                            fontSize = 11.5.sp,
+                            color = if (availableUpdate?.available == true) p.accent else p.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            if (updating) return@Surface
+                            scope.launch {
+                                updating = true
+                                downloadProgress = -1
+                                try {
+                                    val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
+                                    onUpdateInfo(info)
+                                    if (info.available && info.downloadUrl.isNotEmpty()) {
+                                        onNotify("Открываю загрузку v${info.latestVersion}…")
+                                        Updater.openUpdate(context, info.downloadUrl)
+                                    } else {
+                                        onNotify("Установлена последняя версия v${info.currentVersion}")
+                                    }
+                                } catch (e: Exception) {
+                                    onNotify("Ошибка: ${e.message}")
+                                } finally {
+                                    updating = false
+                                    downloadProgress = -1
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(RiftRadius.Control),
+                        color = if (availableUpdate?.available == true) p.navActiveBg else p.elevated,
+                        border = BorderStroke(1.dp, if (availableUpdate?.available == true) p.navActiveBorder else p.lineStrong)
+                    ) {
+                        Text(
+                            text = if (availableUpdate?.available == true) "Обновить" else "Проверить",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (availableUpdate?.available == true) p.navActiveInk else p.ink,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Accordion 1: Приложение и внешний вид
+        item {
+            val appSub = "${if (p.isDark) "Тёмная" else "Светлая"} · ${if (state.speedUnit == "bits") "Биты" else "Байты"}"
+            AccordionCard(
+                key = "app",
+                title = "Приложение и внешний вид",
+                subtitle = appSub,
+                icon = { tint -> RiftSunIcon(tint = tint, size = 17.dp) }
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Тёмная тема", fontSize = 13.5.sp, color = p.ink)
+                    Switch(
+                        checked = p.isDark,
+                        onCheckedChange = { dark -> repository.update { it.copy(theme = if (dark) "dark" else "light") } }
+                    )
+                }
+                HorizontalDivider(color = p.lineSubtle)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Единицы скорости", fontSize = 13.5.sp, color = p.ink)
+                    Surface(shape = RoundedCornerShape(RiftRadius.Control), color = p.panel, border = BorderStroke(1.dp, p.line)) {
+                        Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf("bytes" to "Байты", "bits" to "Биты").forEach { (unitKey, unitLabel) ->
+                                val active = state.speedUnit == unitKey
                                 Surface(
-                                    onClick = {
-                                        repository.update { it.copy(secureDns = key) }
-                                        onNotify("DNS: $label (переподключите VPN для применения)")
-                                    },
-                                    shape = RoundedCornerShape(RiftRadius.Pill),
-                                    color = if (sel) p.navActiveBg else p.panel,
-                                    border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
+                                    onClick = { repository.update { it.copy(speedUnit = unitKey) } },
+                                    shape = RoundedCornerShape(RiftRadius.Small),
+                                    color = if (active) p.navActiveBg else Color.Transparent,
+                                    border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
                                 ) {
                                     Text(
-                                        label,
+                                        unitLabel,
                                         fontSize = 12.sp,
-                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (sel) p.navActiveInk else p.ink,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (active) p.navActiveInk else p.muted,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                                     )
                                 }
                             }
                         }
-                        HorizontalDivider(color = p.line)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Метод замера пинга", fontSize = 13.5.sp, color = p.ink)
-                                Text(
-                                    if (state.pingMode == "tcp") "Чистый TCP RTT до сервера" else "HTTP 204 через прокси (cp.cloudflare.com)",
-                                    fontSize = 11.5.sp,
-                                    color = p.muted
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
+                    }
+                }
+                HorizontalDivider(color = p.lineSubtle)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Иконка приложения", fontSize = 13.sp, color = p.secondary)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("dark" to "Тёмная", "light" to "Светлая", "blue" to "Синяя", "metal" to "Металл").forEach { (key, label) ->
+                            val sel = state.appIcon == key
                             Surface(
-                                shape = RoundedCornerShape(RiftRadius.Control),
-                                color = p.panel,
-                                border = BorderStroke(1.dp, p.line)
+                                onClick = {
+                                    repository.update { it.copy(appIcon = key) }
+                                    onChangeLauncherIcon(key)
+                                    onNotify("Иконка изменена: $label")
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(RiftRadius.Card),
+                                color = if (sel) p.navActiveBg else p.panel,
+                                border = BorderStroke(if (sel) 1.5.dp else 1.dp, if (sel) p.navActiveBorder else p.line)
                             ) {
-                                Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    listOf("urltest" to "URL-test", "tcp" to "TCP").forEach { (mKey, mLabel) ->
-                                        val active = state.pingMode == mKey
-                                        Surface(
-                                            onClick = {
-                                                repository.update { it.copy(pingMode = mKey) }
-                                                onNotify("Замер пинга: $mLabel")
-                                            },
-                                            shape = RoundedCornerShape(RiftRadius.Small),
-                                            color = if (active) p.navActiveBg else Color.Transparent,
-                                            border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
-                                        ) {
-                                            Text(
-                                                text = mLabel,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (active) p.navActiveInk else p.muted,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    RoutePanelLogo(style = key, size = 32.dp)
+                                    Text(label, fontSize = 11.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, color = if (sel) p.navActiveInk else p.ink, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
                     }
                 }
-            }
-            item {
-                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RiftConfigsIcon(tint = p.accent, size = 19.dp)
-                            Text("Конфигурация (${state.confName})", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                        }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Режим маршрутизации", fontSize = 13.sp, color = p.muted)
-                            Text(
-                                when (state.mode) {
-                                    "proxy" -> "Всё через VPN"
-                                    "direct" -> "Напрямую"
-                                    else -> "По правилам файла"
+                HorizontalDivider(color = p.lineSubtle)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Автообновление подписок", fontSize = 13.5.sp, color = p.ink)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "Выкл", 1 to "1 ч", 3 to "3 ч", 6 to "6 ч", 12 to "12 ч", 24 to "24 ч").forEach { (h, label) ->
+                            val sel = state.subUpdateHours == h
+                            Surface(
+                                onClick = {
+                                    repository.update { it.copy(subUpdateHours = h) }
+                                    onNotify(if (h == 0) "Автообновление выключено" else "Автообновление: каждые $h ч.")
                                 },
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = p.ink
-                            )
-                        }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Фильтр приложений (TUN)", fontSize = 13.sp, color = p.muted)
-                            Text(
-                                when (state.appFilterMode) {
-                                    "bypass" -> "Обход (${state.selectedApps.size})"
-                                    "only" -> "Только выбранные (${state.selectedApps.size})"
-                                    else -> "Все приложения"
-                                },
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = p.ink
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillBtn(p, "Импорт .conf", primary = true, modifier = Modifier.weight(1f), onClick = onImportConf)
-                            PillBtn(p, "Экспорт .conf", primary = false, modifier = Modifier.weight(1f), onClick = onExportConf)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillBtn(p, "Редактировать", primary = false, modifier = Modifier.weight(1f)) { showRawConf = true }
-                            PillBtn(p, "Очистить", primary = false, modifier = Modifier.weight(1f)) {
-                                repository.update { it.copy(confText = ConfManager.DEFAULT_CONF) }
-                                onNotify("Правила очищены")
+                                shape = RoundedCornerShape(RiftRadius.Pill),
+                                color = if (sel) p.navActiveBg else p.panel,
+                                border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
+                            ) {
+                                Text(label, fontSize = 12.sp, color = if (sel) p.navActiveInk else p.ink, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                             }
                         }
                     }
@@ -2723,68 +2684,133 @@ private fun SettingsScreen(
             }
         }
 
-        if (showSys) {
-            // System, updates & backup card
-            item {
-                Surface(shape = RoundedCornerShape(RiftRadius.Panel), color = p.card, border = BorderStroke(1.dp, p.line)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Система и резервная копия", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = p.ink)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+        // Accordion 2: Конфигурация
+        item {
+            AccordionCard(
+                key = "config",
+                title = "Конфигурация",
+                subtitle = state.confName.ifBlank { "main.conf" },
+                icon = { tint -> RiftConfigsIcon(tint = tint, size = 17.dp) }
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillBtn(p, "Импорт .conf", primary = true, modifier = Modifier.weight(1f), onClick = onImportConf)
+                    PillBtn(p, "Экспорт .conf", primary = false, modifier = Modifier.weight(1f), onClick = onExportConf)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillBtn(p, "Редактировать", primary = false, modifier = Modifier.weight(1f)) { showRawConf = true }
+                    PillBtn(p, "Очистить", primary = false, modifier = Modifier.weight(1f)) {
+                        repository.update { it.copy(confText = ConfManager.DEFAULT_CONF) }
+                        onNotify("Правила очищены")
+                    }
+                }
+            }
+        }
+
+        // Accordion 3: Сеть и TUN
+        item {
+            val netSub = "${if (state.mode == "proxy") "Всё через VPN" else "Системный VPN (TUN)"} · ${state.pingMode.uppercase()}"
+            AccordionCard(
+                key = "net",
+                title = "Сеть и TUN",
+                subtitle = netSub,
+                icon = { tint -> RiftHomeIcon(tint = tint, size = 17.dp) }
+            ) {
+                Text("Режим маршрутизации", fontSize = 13.5.sp, color = p.ink)
+                RiftSegmentedControl(
+                    p = p,
+                    options = listOf("rules" to "По правилам", "proxy" to "Всё через VPN"),
+                    selectedKey = if (state.mode == "proxy") "proxy" else "rules",
+                    onSelect = { m ->
+                        repository.update { it.copy(mode = m) }
+                        onNotify("Режим: ${if (m == "proxy") "Всё через VPN" else "По правилам"}")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider(color = p.lineSubtle)
+                Text("Защищённый DNS (DoH / DoT)", fontSize = 13.5.sp, color = p.ink)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "auto" to "Авто (DoH)",
+                        "cloudflare-doh" to "Cloudflare DoH",
+                        "google-doh" to "Google DoH",
+                        "quad9-doh" to "Quad9 DoH",
+                        "adguard-doh" to "AdGuard DoH",
+                        "cloudflare-dot" to "Cloudflare DoT",
+                        "google-dot" to "Google DoT",
+                        "udp" to "UDP (8.8.8.8)"
+                    ).forEach { (key, label) ->
+                        val sel = state.secureDns == key
+                        Surface(
+                            onClick = {
+                                repository.update { it.copy(secureDns = key) }
+                                onNotify("DNS: $label (переподключите VPN)")
+                            },
+                            shape = RoundedCornerShape(RiftRadius.Pill),
+                            color = if (sel) p.navActiveBg else p.panel,
+                            border = BorderStroke(1.dp, if (sel) p.navActiveBorder else p.line)
                         ) {
-                            Column(
-                                Modifier
-                                    .weight(1f)
-                                    .clickable { Updater.openGithub(context) }
-                            ) {
-                                Text("Обновления", fontWeight = FontWeight.Medium, fontSize = 13.5.sp, color = p.ink)
-                                Text(
-                                    when {
-                                        updating && downloadProgress in 0..100 -> "Скачивание обновления… $downloadProgress%"
-                                        updating -> "Проверка / скачивание…"
-                                        availableUpdate?.available == true -> "Доступна версия v${availableUpdate.latestVersion}"
-                                        else -> "Текущая версия v${Updater.CURRENT_VERSION} · GitHub"
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (sel) p.navActiveInk else p.ink,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = p.lineSubtle)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Метод замера пинга", fontSize = 13.5.sp, color = p.ink)
+                        Text(
+                            if (state.pingMode == "tcp") "Чистый 1-RTT TCPing до сервера" else "Warm HTTP 204 (unified-delay)",
+                            fontSize = 11.5.sp,
+                            color = p.muted
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(shape = RoundedCornerShape(RiftRadius.Control), color = p.panel, border = BorderStroke(1.dp, p.line)) {
+                        Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf("tcp" to "TCP", "urltest" to "URL-test").forEach { (mKey, mLabel) ->
+                                val active = state.pingMode == mKey
+                                Surface(
+                                    onClick = {
+                                        repository.update { it.copy(pingMode = mKey) }
+                                        onNotify("Замер пинга: $mLabel")
                                     },
-                                    fontSize = 12.sp,
-                                    color = if (availableUpdate?.available == true) p.accent else p.muted
-                                )
-                            }
-                            PillBtn(
-                                p = p,
-                                text = if (availableUpdate?.available == true) "Обновить" else "Проверить",
-                                primary = availableUpdate?.available == true
-                            ) {
-                                if (updating) return@PillBtn
-                                scope.launch {
-                                    updating = true
-                                    downloadProgress = -1
-                                    try {
-                                        val info = if (availableUpdate?.available == true) availableUpdate else Updater.check()
-                                        onUpdateInfo(info)
-                                        if (info.available && info.downloadUrl.isNotEmpty()) {
-                                            onNotify("Открываю загрузку v${info.latestVersion}…")
-                                            Updater.openUpdate(context, info.downloadUrl)
-                                        } else {
-                                            onNotify("Установлена последняя версия v${info.currentVersion}")
-                                        }
-                                    } catch (e: Exception) {
-                                        onNotify("Ошибка: ${e.message}")
-                                    } finally {
-                                        updating = false
-                                        downloadProgress = -1
-                                    }
+                                    shape = RoundedCornerShape(RiftRadius.Small),
+                                    color = if (active) p.navActiveBg else Color.Transparent,
+                                    border = if (active) BorderStroke(1.dp, p.navActiveBorder) else null
+                                ) {
+                                    Text(
+                                        mLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (active) p.navActiveInk else p.muted,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }
-                        HorizontalDivider(color = p.line)
-                        Text("Резервная копия", fontWeight = FontWeight.Medium, fontSize = 13.5.sp, color = p.ink)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillBtn(p, "Полный импорт", primary = true, modifier = Modifier.weight(1f), onClick = onImportFull)
-                            PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
-                        }
                     }
+                }
+            }
+        }
+
+        // Accordion 4: Система и бэкап
+        item {
+            AccordionCard(
+                key = "sys",
+                title = "Система и бэкап",
+                subtitle = "Резервная копия настроек и серверов",
+                icon = { tint -> RiftShieldIcon(tint = tint, size = 17.dp) }
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillBtn(p, "Полный импорт", primary = true, modifier = Modifier.weight(1f), onClick = onImportFull)
+                    PillBtn(p, "Полный экспорт", primary = false, modifier = Modifier.weight(1f), onClick = onExportFull)
                 }
             }
         }
@@ -2901,12 +2927,25 @@ private fun rpFieldColors(p: RpPalette) = OutlinedTextFieldDefaults.colors(
 @Composable
 private fun RiftNavIcon(idx: Int, tint: Color, size: Dp = 20.dp) {
     when (idx) {
-        0 -> Icon(Icons.Outlined.Public, "Главная", Modifier.size(size), tint = tint)
+        0 -> RiftHomeIcon(tint = tint, size = size)
         1 -> RiftServersIcon(tint = tint, size = size)
-        2 -> Icon(Icons.AutoMirrored.Outlined.AltRoute, "Правила", Modifier.size(size), tint = tint)
-        3 -> Icon(Icons.AutoMirrored.Outlined.ShowChart, "Логи", Modifier.size(size), tint = tint)
-        4 -> Icon(Icons.Outlined.Settings, "Настройки", Modifier.size(size), tint = tint)
+        2 -> RiftRoutingIcon(tint = tint, size = size)
+        3 -> RiftLogsIcon(tint = tint, size = size)
+        4 -> RiftSettingsIcon(tint = tint, size = size)
         else -> RiftConfigsIcon(tint = tint, size = size)
+    }
+}
+
+private fun formatSpeedParts(mbps: Double, unit: String): Pair<String, String> {
+    return if (unit == "bits") {
+        if (mbps <= 0.001) "0" to "Кбит/с"
+        else if (mbps < 1.0) "${(mbps * 1000).toInt()}" to "Кбит/с"
+        else String.format(Locale.US, "%.1f", mbps) to "Мбит/с"
+    } else {
+        val mbytes = mbps / 8.0
+        if (mbytes <= 0.0005) "0" to "КБ/с"
+        else if (mbytes < 1.0) "${(mbytes * 1024).toInt()}" to "КБ/с"
+        else String.format(Locale.US, "%.1f", mbytes) to "МБ/с"
     }
 }
 

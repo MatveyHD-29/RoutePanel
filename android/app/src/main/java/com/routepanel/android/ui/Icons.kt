@@ -102,31 +102,142 @@ fun RoutePanelLogo(style: String = "dark", size: Dp = 32.dp, modifier: Modifier 
 }
 
 /**
- * Distinct Rift nav icon for Servers: dual horizontal server rack units with status LEDs (not a DB cylinder).
+ * Exact Rift nav SVG icons ported 1:1 from index.html (24x24 viewBox, stroke 1.75, round caps/joins).
  */
 @Composable
-fun RiftServersIcon(tint: Color, size: Dp = 21.dp, modifier: Modifier = Modifier) {
+fun RiftHomeIcon(tint: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+    val path1 = remember { PathParser().parsePathString("M3.6 9h16.8").toPath() }
+    val path2 = remember { PathParser().parsePathString("M3.6 15h16.8").toPath() }
+    val path3 = remember { PathParser().parsePathString("M12 3a13 13 0 0 1 0 18").toPath() }
+    val path4 = remember { PathParser().parsePathString("M12 3a13 13 0 0 0 0 18").toPath() }
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        val stroke = Stroke(width = 1.75f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color = tint, radius = 9f * s, center = Offset(12f * s, 12f * s), style = stroke)
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            val st = Stroke(width = 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawPath(path1, color = tint, style = st)
+            drawPath(path2, color = tint, style = st)
+            drawPath(path3, color = tint, style = st)
+            drawPath(path4, color = tint, style = st)
+        }
+    }
+}
+
+@Composable
+fun RiftServersIcon(tint: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.size(size)) {
         val s = this.size.width / 24f
         val stroke = Stroke(width = 1.75f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
         drawRoundRect(
             color = tint,
             topLeft = Offset(3f * s, 4f * s),
-            size = Size(18f * s, 6.5f * s),
-            cornerRadius = CornerRadius(2.2f * s, 2.2f * s),
+            size = Size(18f * s, 6f * s),
+            cornerRadius = CornerRadius(2f * s, 2f * s),
             style = stroke
         )
         drawRoundRect(
             color = tint,
-            topLeft = Offset(3f * s, 13.5f * s),
-            size = Size(18f * s, 6.5f * s),
-            cornerRadius = CornerRadius(2.2f * s, 2.2f * s),
+            topLeft = Offset(3f * s, 14f * s),
+            size = Size(18f * s, 6f * s),
+            cornerRadius = CornerRadius(2f * s, 2f * s),
             style = stroke
         )
-        drawCircle(tint, radius = 1.15f * s, center = Offset(6.8f * s, 7.25f * s))
-        drawCircle(tint, radius = 1.15f * s, center = Offset(6.8f * s, 16.75f * s))
-        drawLine(tint, Offset(11.5f * s, 7.25f * s), Offset(17.2f * s, 7.25f * s), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
-        drawLine(tint, Offset(11.5f * s, 16.75f * s), Offset(17.2f * s, 16.75f * s), strokeWidth = 1.6f * s, cap = StrokeCap.Round)
+        drawCircle(tint, radius = 1.05f * s, center = Offset(7f * s, 7f * s))
+        drawCircle(tint, radius = 1.05f * s, center = Offset(7f * s, 17f * s))
+    }
+}
+
+@Composable
+fun RiftRoutingIcon(tint: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        val stroke = Stroke(width = 1.75f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color = tint, radius = 3f * s, center = Offset(6f * s, 12f * s), style = stroke)
+        drawCircle(color = tint, radius = 3f * s, center = Offset(18f * s, 6f * s), style = stroke)
+        drawCircle(color = tint, radius = 3f * s, center = Offset(18f * s, 18f * s), style = stroke)
+        drawLine(color = tint, start = Offset(8.7f * s, 10.7f * s), end = Offset(15.3f * s, 7.3f * s), strokeWidth = 1.75f * s, cap = StrokeCap.Round)
+        drawLine(color = tint, start = Offset(8.7f * s, 13.3f * s), end = Offset(15.3f * s, 16.7f * s), strokeWidth = 1.75f * s, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun RiftLogsIcon(tint: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+    val path = remember { PathParser().parsePathString("M22 12 L18 12 L15 21 L9 3 L6 12 L2 12").toPath() }
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            drawPath(path, color = tint, style = Stroke(width = 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+fun RiftSettingsIcon(tint: Color, size: Dp = 20.dp, modifier: Modifier = Modifier) {
+    val gearPath = remember {
+        PathParser().parsePathString(
+            "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33" +
+                " 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51" +
+                " 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82" +
+                " 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1" +
+                " 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01" +
+                "a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51" +
+                " 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01" +
+                "a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+        ).toPath()
+    }
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        val st = Stroke(width = 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color = tint, radius = 3f * s, center = Offset(12f * s, 12f * s), style = Stroke(width = 1.75f * s))
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            drawPath(gearPath, color = tint, style = st)
+        }
+    }
+}
+
+@Composable
+fun RiftPowerIcon(tint: Color, size: Dp = 22.dp, modifier: Modifier = Modifier) {
+    val arcPath = remember { PathParser().parsePathString("M18.36 6.64a9 9 0 1 1-12.73 0").toPath() }
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            drawPath(arcPath, color = tint, style = Stroke(width = 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        drawLine(color = tint, start = Offset(12f * s, 2f * s), end = Offset(12f * s, 12f * s), strokeWidth = 2.0f * s, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun RiftShieldIcon(tint: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    val path = remember { PathParser().parsePathString("M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z").toPath() }
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            drawPath(path, color = tint, style = Stroke(width = 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+fun RiftSunIcon(tint: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(size)) {
+        val s = this.size.width / 24f
+        val st = Stroke(width = 1.75f * s, cap = StrokeCap.Round)
+        drawCircle(color = tint, radius = 4f * s, center = Offset(12f * s, 12f * s), style = st)
+        val rays = listOf(
+            Offset(12f, 2f) to Offset(12f, 4f),
+            Offset(12f, 20f) to Offset(12f, 22f),
+            Offset(4.93f, 4.93f) to Offset(6.34f, 6.34f),
+            Offset(17.66f, 17.66f) to Offset(19.07f, 19.07f),
+            Offset(2f, 12f) to Offset(4f, 12f),
+            Offset(20f, 12f) to Offset(22f, 12f),
+            Offset(4.93f, 19.07f) to Offset(6.34f, 17.66f),
+            Offset(17.66f, 6.34f) to Offset(19.07f, 4.93f)
+        )
+        rays.forEach { (a, b) ->
+            drawLine(color = tint, start = Offset(a.x * s, a.y * s), end = Offset(b.x * s, b.y * s), strokeWidth = 1.75f * s, cap = StrokeCap.Round)
+        }
     }
 }
 

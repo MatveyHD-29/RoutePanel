@@ -88,10 +88,10 @@ val RpWarnDark = Color(0xFFF59E0B)        // --warn (dark)
 val RpErr = Color(0xFFDC2626)             // --error (light)
 val RpErrDark = Color(0xFFF87171)         // --error (dark)
 
-// Unified Rift radius scale (windows/ui/styles.css)
+// Unified Rift mobile radius scale synced 1:1 with styles.css (@media max-width: 768px)
 object RiftRadius {
-    val Panel = 18.dp   // --radius-panel
-    val Card = 14.dp    // --radius-card
+    val Panel = 16.dp   // --radius-panel (mobile)
+    val Card = 12.dp    // --radius-card  (mobile)
     val Control = 10.dp // --radius-control
     val Small = 8.dp    // --radius-sm
     val Xs = 5.dp       // --radius-xs
