@@ -47,6 +47,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /**
  * Incremented on tab/section switches so all visible RiftText / CipherRevealText elements
@@ -55,15 +59,113 @@ import kotlinx.coroutines.delay
 val LocalRiftRevealEpoch = compositionLocalOf { 0 }
 
 private val RIFT_CIPHER_GLYPHS = charArrayOf('·', ':', '/', '_', '-', '0', '1', 'a', 'c', 'e', 'o', 'x')
+private var lastRiftWaveMode = -1
 
 private fun easeOutCubic(t: Float): Float {
     val inv = 1f - t.coerceIn(0f, 1f)
     return 1f - inv * inv * inv
 }
 
+private fun pickRiftWaveMode(): Int {
+    // Exact 1:1 port of windows/ui/effects.js pickWaveMode():
+    // 0 = edges-to-middle, 1 = right-to-left, 2 = 2-3 random off-center focal clusters
+    val r = Random.nextFloat()
+    var mode = when {
+        r < 0.30f -> 0
+        r < 0.55f -> 1
+        else -> 2
+    }
+    if (mode == lastRiftWaveMode && Random.nextFloat() < 0.75f) {
+        mode = (mode + 1 + if (Random.nextBoolean()) 0 else 1) % 3
+    }
+    lastRiftWaveMode = mode
+    return mode
+}
+
+private fun buildRiftClusterThresholds(text: String): FloatArray {
+    // Exact 1:1 port of windows/ui/effects.js buildClusterThresholds()
+    val len = text.length
+    val thresholds = FloatArray(len)
+    if (len == 0) return thresholds
+
+    val mode = pickRiftWaveMode()
+    val lastIdx = (len - 1).coerceAtLeast(1)
+    val focals = IntArray(3)
+    var focalCount = 0
+
+    when (mode) {
+        0 -> {
+            // Edges-to-middle: seeds near both start and end
+            focals[focalCount++] = if (Random.nextFloat() < 0.35f && len > 4) 1 else 0
+            focals[focalCount++] = if (Random.nextFloat() < 0.35f && len > 4) len - 2 else len - 1
+        }
+        1 -> {
+            // Right-to-left: primary focal at right edge (+ optional secondary right-side pocket)
+            focals[focalCount++] = len - 1
+            if (len >= 12 && Random.nextFloat() < 0.55f) {
+                focals[focalCount++] = (lastIdx * (0.58f + Random.nextFloat() * 0.16f)).roundToInt()
+            }
+        }
+        else -> {
+            // 2-3 random focal points biased away from dead center (start, end, off-center pockets)
+            val count = if (len >= 9) 3 else 2
+            val startRange = (len * 0.24f).roundToInt().coerceAtLeast(1)
+            val startSeed = Random.nextInt(startRange)
+            val endSeed = (len - 1 - Random.nextInt(startRange)).coerceAtLeast(0)
+            focals[focalCount++] = startSeed
+            focals[focalCount++] = endSeed
+            if (count == 3) {
+                val frac = if (Random.nextBoolean()) {
+                    0.22f + Random.nextFloat() * 0.18f
+                } else {
+                    0.60f + Random.nextFloat() * 0.18f
+                }
+                focals[focalCount++] = (lastIdx * frac).roundToInt()
+            }
+        }
+    }
+
+    val clusterSize = if (Random.nextBoolean()) 2 else 3
+    val clusterCount = ceil(len.toDouble() / clusterSize.toDouble()).toInt().coerceAtLeast(1)
+    val clusterJitter = FloatArray(clusterCount) { (Random.nextFloat() - 0.5f) * 0.16f }
+
+    val dists = FloatArray(len)
+    var maxDist = 0f
+    for (i in 0 until len) {
+        var minD = Float.POSITIVE_INFINITY
+        for (f in 0 until focalCount) {
+            val d = abs(i - focals[f]).toFloat()
+            if (d < minD) minD = d
+        }
+        dists[i] = minD
+        if (minD > maxDist) maxDist = minD
+    }
+
+    val denom = if (maxDist > 0f) maxDist else 1f
+    for (i in 0 until len) {
+        val ch = text[i]
+        if (ch == ' ' || ch == '\n' || ch == '·' || ch == ':' || ch == ',' || ch == '°' || ch == '—' || !ch.isLetterOrDigit()) {
+            thresholds[i] = 0f
+            continue
+        }
+        val norm = dists[i] / denom
+        val cj = clusterJitter[i / clusterSize]
+        val microJitter = (Random.nextFloat() - 0.5f) * 0.08f
+        thresholds[i] = when {
+            dists[i] <= 0.75f || norm <= 0.16f -> 0f
+            norm >= 0.80f -> (0.72f + (norm - 0.80f) * 1.15f + cj * 0.45f + microJitter).coerceIn(0.68f, 0.97f)
+            else -> {
+                val wave = 0.14f + ((norm - 0.16f) / 0.64f) * 0.56f
+                (wave + cj + microJitter).coerceIn(0.08f, 0.92f)
+            }
+        }
+    }
+    return thresholds
+}
+
 /**
- * Cipher/scramble text reveal modeled 1:1 after windows/ui/effects.js (200–280 ms, easeOutCubic),
- * triggers both on text changes AND on tab-switch reveal epochs with optional cascade delay.
+ * Exact 1:1 port of windows/ui/effects.js cluster/focal cipher reveal (edges-to-middle,
+ * right-to-left, and 2-3 off-center focal clusters with cohesive 2-3 char fragments).
  */
 @Composable
 fun CipherRevealText(
@@ -95,7 +197,9 @@ fun CipherRevealText(
         }
         lastKey = key
         val scale = RiftGlobeConfig.animatorDurationScale(context)
-        val dur = RiftGlobeConfig.scaledDuration(durationMs.coerceAtLeast(380L), scale)
+        val jitter = ((Random.nextFloat() - 0.5f) * 24f).roundToInt()
+        val autoDur = (368 + (text.length * 4.4f).roundToInt() + jitter).coerceIn(360, 460).toLong()
+        val dur = RiftGlobeConfig.scaledDuration(maxOf(durationMs, autoDur), scale)
         if (dur <= 0L) {
             displayed = text
             return@LaunchedEffect
@@ -103,6 +207,8 @@ fun CipherRevealText(
         if (delayMs > 0L) {
             delay(RiftGlobeConfig.scaledDuration(delayMs, scale))
         }
+        val thresholds = buildRiftClusterThresholds(text)
+        val glyphSeeds = IntArray(text.length) { Random.nextInt(RIFT_CIPHER_GLYPHS.size) }
         var startNanos = 0L
         val len = text.length
         while (true) {
@@ -120,15 +226,10 @@ fun CipherRevealText(
                     val tick = (elapsedMs / 36L).toInt()
                     for (i in 0 until len) {
                         val ch = text[i]
-                        if (!ch.isLetterOrDigit()) {
+                        if (p >= thresholds[i]) {
                             sb.append(ch)
                         } else {
-                            val thresh = ((i.toFloat() / len.coerceAtLeast(1)) * 0.78f + 0.10f)
-                            if (p >= thresh) {
-                                sb.append(ch)
-                            } else {
-                                sb.append(RIFT_CIPHER_GLYPHS[(tick + i * 5) % RIFT_CIPHER_GLYPHS.size])
-                            }
+                            sb.append(RIFT_CIPHER_GLYPHS[(glyphSeeds[i] + tick * 3 + i) % RIFT_CIPHER_GLYPHS.size])
                         }
                     }
                     displayed = sb.toString()

@@ -1013,11 +1013,15 @@ private fun HomeScreen(
         }
     } else {
         Column(
-            modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 4.dp)
         ) {
-            stageCard(Modifier.weight(1f).fillMaxWidth().heightIn(min = 280.dp))
-            controlsPanel(Modifier.fillMaxWidth())
+            stageCard(Modifier.weight(0.74f).fillMaxWidth().heightIn(min = 240.dp))
+            Box(
+                modifier = Modifier.weight(0.26f).fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                controlsPanel(Modifier.fillMaxWidth())
+            }
         }
     }
 }
